@@ -1,0 +1,193 @@
+import type {
+  DashboardImportResult,
+  GrafanaConnection,
+  Incident,
+  IncidentStats,
+  IncidentStatus,
+  LLMProfile,
+  LokiDatasource,
+  MetricCheckResult,
+  MetricMonitor,
+  Project,
+  ScanRun,
+} from './types';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { error: text };
+    }
+  }
+  if (!res.ok) {
+    const errMsg =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+  return data as T;
+}
+
+export const api = {
+  // Grafana connections
+  listGrafana: () => request<GrafanaConnection[]>('/api/grafana-connections'),
+  createGrafana: (body: Partial<GrafanaConnection>) =>
+    request<GrafanaConnection>('/api/grafana-connections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateGrafana: (id: string, body: Partial<GrafanaConnection>) =>
+    request<GrafanaConnection>(`/api/grafana-connections/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteGrafana: (id: string) =>
+    request<void>(`/api/grafana-connections/${id}`, { method: 'DELETE' }),
+  testGrafanaDirect: (body: Partial<GrafanaConnection>) =>
+    request<{ ok: boolean; loki_datasources?: LokiDatasource[]; error?: string }>(
+      '/api/grafana-connections/test',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  testGrafanaSaved: (id: string) =>
+    request<{ ok: boolean; loki_datasources?: LokiDatasource[]; error?: string }>(
+      `/api/grafana-connections/${id}/test`,
+      { method: 'POST' }
+    ),
+  listLokiDatasources: (grafanaId: string) =>
+    request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/datasources`),
+  listMetricDatasources: (grafanaId: string) =>
+    request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/metric-datasources`),
+  importGrafanaDashboard: (grafanaId: string, dashboard_url: string) =>
+    request<DashboardImportResult>(`/api/grafana-connections/${grafanaId}/import-dashboard`, {
+      method: 'POST',
+      body: JSON.stringify({ dashboard_url }),
+    }),
+
+  // Metric monitors
+  listMonitors: (projectId?: string) =>
+    request<MetricMonitor[]>(
+      projectId ? `/api/projects/${projectId}/monitors` : '/api/monitors'
+    ),
+  createMonitor: (projectId: string, body: Partial<MetricMonitor>) =>
+    request<MetricMonitor>(`/api/projects/${projectId}/monitors`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  batchCreateMonitors: (projectId: string, monitors: Partial<MetricMonitor>[]) =>
+    request<MetricMonitor[]>(`/api/projects/${projectId}/monitors/batch`, {
+      method: 'POST',
+      body: JSON.stringify({ monitors }),
+    }),
+  updateMonitor: (id: string, body: Partial<MetricMonitor>) =>
+    request<MetricMonitor>(`/api/monitors/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteMonitor: (id: string) =>
+    request<void>(`/api/monitors/${id}`, { method: 'DELETE' }),
+  checkMonitor: (id: string, analyze = true) =>
+    request<MetricCheckResult>(`/api/monitors/${id}/check?analyze=${analyze ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+
+  // LLM profiles
+  listLLMProfiles: () => request<LLMProfile[]>('/api/llm-profiles'),
+  createLLMProfile: (body: Partial<LLMProfile>) =>
+    request<LLMProfile>('/api/llm-profiles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateLLMProfile: (id: string, body: Partial<LLMProfile>) =>
+    request<LLMProfile>(`/api/llm-profiles/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteLLMProfile: (id: string) =>
+    request<void>(`/api/llm-profiles/${id}`, { method: 'DELETE' }),
+  testLLMDirect: (body: Partial<LLMProfile>) =>
+    request<{ ok: boolean; reply?: string; error?: string }>('/api/llm-profiles/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  testLLMSaved: (id: string) =>
+    request<{ ok: boolean; reply?: string; error?: string }>(`/api/llm-profiles/${id}/test`, {
+      method: 'POST',
+    }),
+
+  // Projects
+  listProjects: () => request<Project[]>('/api/projects'),
+  createProject: (body: Partial<Project>) =>
+    request<Project>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateProject: (id: string, body: Partial<Project>) =>
+    request<Project>(`/api/projects/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteProject: (id: string) =>
+    request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
+  testGitLab: (gitlab_repo_url: string, gitlab_token: string, git_branch: string) =>
+    request<{ ok: boolean; error?: string }>('/api/projects/test-gitlab', {
+      method: 'POST',
+      body: JSON.stringify({ gitlab_repo_url, gitlab_token, git_branch }),
+    }),
+  scanProject: (id: string) =>
+    request<{ ok: boolean; run?: ScanRun; error?: string }>(`/api/projects/${id}/scan`, {
+      method: 'POST',
+    }),
+  analyzeManualLog: (
+    projectId: string,
+    body: { raw_log: string; labels?: Record<string, string>; save_incident: boolean }
+  ) =>
+    request<Incident>(`/api/projects/${projectId}/analyze-log`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listScanRuns: (projectId?: string) => {
+    const qs = projectId ? `?project_id=${encodeURIComponent(projectId)}&limit=25` : '?limit=25';
+    return request<ScanRun[]>(`/api/scan-runs${qs}`);
+  },
+
+  // Incidents
+  listIncidents: (params: {
+    project_id?: string;
+    status?: string;
+    severity?: string;
+    needs_action?: string;
+    search?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v) sp.set(k, v);
+    });
+    const qs = sp.toString();
+    return request<Incident[]>(`/api/incidents${qs ? `?${qs}` : ''}`);
+  },
+  getIncidentStats: (projectId?: string) =>
+    request<IncidentStats>(
+      `/api/incidents/stats${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`
+    ),
+  getIncident: (id: string) => request<Incident>(`/api/incidents/${id}`),
+  updateIncidentStatus: (id: string, status: IncidentStatus) =>
+    request<Incident>(`/api/incidents/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  reanalyzeIncident: (id: string) =>
+    request<Incident>(`/api/incidents/${id}/reanalyze`, { method: 'POST' }),
+  deleteIncident: (id: string) =>
+    request<void>(`/api/incidents/${id}`, { method: 'DELETE' }),
+};

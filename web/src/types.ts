@@ -1,0 +1,231 @@
+export type GrafanaAuthType = 'token' | 'basic';
+
+export interface GrafanaConnection {
+  id: string;
+  name: string;
+  base_url: string;
+  auth_type: GrafanaAuthType;
+  api_token?: string;
+  has_token: boolean;
+  username?: string;
+  password?: string;
+  has_password: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LokiDatasource {
+  id: number;
+  uid: string;
+  name: string;
+  type: string;
+  url: string;
+  is_default: boolean;
+}
+
+export type LLMProviderType = 'openai_compat' | 'anthropic';
+
+export interface LLMProfile {
+  id: string;
+  name: string;
+  provider_type: LLMProviderType;
+  is_local: boolean;
+  base_url: string;
+  model: string;
+  api_key?: string;
+  has_api_key: boolean;
+  use_tools: boolean;
+  scrub_pii: boolean;
+  temperature: number;
+  max_tokens: number;
+  timeout_sec: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  grafana_connection_id: string;
+  loki_datasource_uid: string;
+  logql_query: string;
+  exclude_patterns: string[];
+  context_window_sec: number;
+  context_lines: number;
+  gitlab_repo_url: string;
+  gitlab_token?: string;
+  has_gitlab_token: boolean;
+  git_branch: string;
+  llm_profile_id: string;
+  poll_interval_sec: number;
+  lookback_minutes: number;
+  enabled: boolean;
+  last_scan_at?: string;
+  last_scan_status: string;
+  last_scan_error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LogEntry {
+  timestamp: string;
+  line: string;
+  labels?: Record<string, string>;
+}
+
+export interface CodeEvidence {
+  file_path: string;
+  start_line?: number;
+  end_line?: number;
+  commit_sha?: string;
+  reason: string;
+  gitlab_url?: string;
+}
+
+export interface AgentStep {
+  tool: string;
+  input: string;
+  output_preview: string;
+}
+
+export type IncidentStatus = 'open' | 'analyzing' | 'ignored' | 'resolved' | 'error';
+export type IncidentSeverity = 'ignore' | 'low' | 'medium' | 'high' | 'critical';
+export type IncidentSourceType = 'log' | 'metric';
+
+export interface MetricPoint {
+  timestamp: string;
+  value: number;
+}
+
+export interface MetricSnapshot {
+  monitor_id: string;
+  monitor_name: string;
+  dashboard_uid?: string;
+  panel_title?: string;
+  promql: string;
+  detector_type: string;
+  reason: string;
+  direction: string;
+  baseline_avg: number;
+  recent_avg: number;
+  peak_value: number;
+  peak_time: string;
+  z_score?: number;
+  growth_pct?: number;
+  series_labels?: Record<string, string>;
+  points: MetricPoint[];
+}
+
+export type MetricDetectorType = 'spike' | 'threshold' | 'trend';
+
+export interface MetricMonitor {
+  id: string;
+  project_id: string;
+  project_name?: string;
+  name: string;
+  dashboard_uid?: string;
+  dashboard_title?: string;
+  panel_id?: number;
+  datasource_uid: string;
+  promql_query: string;
+  detector_type: MetricDetectorType;
+  threshold_min?: number | null;
+  threshold_max?: number | null;
+  sensitivity: number;
+  direction: string;
+  lookback_minutes: number;
+  step_sec: number;
+  enabled: boolean;
+  last_check_at?: string;
+  last_status: string;
+  last_value?: number | null;
+  last_error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardPanelTarget {
+  ref_id: string;
+  expr: string;
+  raw_expr: string;
+  legend?: string;
+}
+
+export interface DashboardPanel {
+  panel_id: number;
+  title: string;
+  type: string;
+  datasource_uid: string;
+  targets: DashboardPanelTarget[];
+}
+
+export interface DashboardImportResult {
+  dashboard_uid: string;
+  dashboard_title: string;
+  variables: Record<string, string>;
+  panels: DashboardPanel[];
+}
+
+export interface MetricCheckResult {
+  monitor: MetricMonitor;
+  evaluation: {
+    triggered: boolean;
+    latest_value?: number;
+    series_count: number;
+    snapshot?: MetricSnapshot;
+  };
+  incident_id?: string;
+}
+
+export interface Incident {
+  id: string;
+  project_id: string;
+  project_name?: string;
+  source_type?: IncidentSourceType;
+  fingerprint: string;
+  status: IncidentStatus;
+  needs_action: boolean;
+  severity: IncidentSeverity;
+  category: string;
+  summary: string;
+  root_cause: string;
+  recommended_actions: string[];
+  evidence: CodeEvidence[];
+  agent_steps: AgentStep[];
+  confidence: number;
+  raw_log: string;
+  context_logs: LogEntry[];
+  metric_data?: MetricSnapshot;
+  labels: Record<string, string>;
+  occurrences: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  analyzed_at?: string;
+  analysis_error?: string;
+  llm_model_used?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IncidentStats {
+  total: number;
+  open: number;
+  needs_action: number;
+  critical: number;
+  high: number;
+  ignored: number;
+  resolved: number;
+}
+
+export interface ScanRun {
+  id: string;
+  project_id: string;
+  project_name?: string;
+  started_at: string;
+  finished_at?: string;
+  status: string;
+  logs_fetched: number;
+  unique_errors: number;
+  new_incidents: number;
+  error_message?: string;
+}

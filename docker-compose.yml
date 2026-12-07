@@ -1,0 +1,34 @@
+services:
+  logsentinel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: logsentinel
+    restart: unless-stopped
+    ports:
+      - "${LOGSENTINEL_PORT:-8080}:8080"
+    environment:
+      LOGSENTINEL_ADDR: ":8080"
+      LOGSENTINEL_DATA_DIR: "/data"
+      LOGSENTINEL_LOG_LEVEL: "${LOGSENTINEL_LOG_LEVEL:-info}"
+      LOGSENTINEL_ENCRYPTION_KEY: "${LOGSENTINEL_ENCRYPTION_KEY:-}"
+    volumes:
+      - logsentinel_data:/data
+    # Allows reaching local Ollama/LM Studio running on the host via http://host.docker.internal:11434/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Optional local Ollama container: start with `docker compose --profile ollama up -d --build`
+  ollama:
+    image: ollama/ollama:latest
+    container_name: logsentinel-ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  logsentinel_data:
+  ollama_data:

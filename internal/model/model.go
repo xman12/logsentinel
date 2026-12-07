@@ -1,0 +1,278 @@
+package model
+
+import "time"
+
+type GrafanaAuthType string
+
+const (
+	GrafanaAuthToken GrafanaAuthType = "token"
+	GrafanaAuthBasic GrafanaAuthType = "basic"
+)
+
+type GrafanaConnection struct {
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	BaseURL     string          `json:"base_url"`
+	AuthType    GrafanaAuthType `json:"auth_type"`
+	APIToken    string          `json:"api_token,omitempty"`
+	HasToken    bool            `json:"has_token"`
+	Username    string          `json:"username,omitempty"`
+	Password    string          `json:"password,omitempty"`
+	HasPassword bool            `json:"has_password"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+type LokiDatasource struct {
+	ID        int    `json:"id"`
+	UID       string `json:"uid"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	URL       string `json:"url"`
+	IsDefault bool   `json:"is_default"`
+}
+
+type LLMProviderType string
+
+const (
+	LLMProviderOpenAICompat LLMProviderType = "openai_compat"
+	LLMProviderAnthropic    LLMProviderType = "anthropic"
+)
+
+type LLMProfile struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	ProviderType LLMProviderType `json:"provider_type"`
+	IsLocal      bool            `json:"is_local"`
+	BaseURL      string          `json:"base_url"`
+	Model        string          `json:"model"`
+	APIKey       string          `json:"api_key,omitempty"`
+	HasAPIKey    bool            `json:"has_api_key"`
+	UseTools     bool            `json:"use_tools"`
+	ScrubPII     bool            `json:"scrub_pii"`
+	Temperature  float64         `json:"temperature"`
+	MaxTokens    int             `json:"max_tokens"`
+	TimeoutSec   int             `json:"timeout_sec"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+type Project struct {
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	GrafanaConnectionID string     `json:"grafana_connection_id"`
+	LokiDatasourceUID   string     `json:"loki_datasource_uid"`
+	LogQLQuery          string     `json:"logql_query"`
+	ExcludePatterns     []string   `json:"exclude_patterns"`
+	ContextWindowSec    int        `json:"context_window_sec"`
+	ContextLines        int        `json:"context_lines"`
+	GitLabRepoURL       string     `json:"gitlab_repo_url"`
+	GitLabToken         string     `json:"gitlab_token,omitempty"`
+	HasGitLabToken      bool       `json:"has_gitlab_token"`
+	GitBranch           string     `json:"git_branch"`
+	LLMProfileID        string     `json:"llm_profile_id"`
+	PollIntervalSec     int        `json:"poll_interval_sec"`
+	LookbackMinutes     int        `json:"lookback_minutes"`
+	Enabled             bool       `json:"enabled"`
+	LastScanAt          *time.Time `json:"last_scan_at,omitempty"`
+	LastScanStatus      string     `json:"last_scan_status"`
+	LastScanError       string     `json:"last_scan_error,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+type LogEntry struct {
+	Timestamp time.Time         `json:"timestamp"`
+	Line      string            `json:"line"`
+	Labels    map[string]string `json:"labels,omitempty"`
+}
+
+type CodeEvidence struct {
+	FilePath  string `json:"file_path"`
+	StartLine int    `json:"start_line,omitempty"`
+	EndLine   int    `json:"end_line,omitempty"`
+	CommitSHA string `json:"commit_sha,omitempty"`
+	Reason    string `json:"reason"`
+	GitLabURL string `json:"gitlab_url,omitempty"`
+}
+
+type AgentStep struct {
+	Tool          string `json:"tool"`
+	Input         string `json:"input"`
+	OutputPreview string `json:"output_preview"`
+}
+
+type IncidentStatus string
+
+const (
+	IncidentStatusOpen      IncidentStatus = "open"
+	IncidentStatusAnalyzing IncidentStatus = "analyzing"
+	IncidentStatusIgnored   IncidentStatus = "ignored"
+	IncidentStatusResolved  IncidentStatus = "resolved"
+	IncidentStatusError     IncidentStatus = "error"
+)
+
+type IncidentSeverity string
+
+const (
+	SeverityIgnore   IncidentSeverity = "ignore"
+	SeverityLow      IncidentSeverity = "low"
+	SeverityMedium   IncidentSeverity = "medium"
+	SeverityHigh     IncidentSeverity = "high"
+	SeverityCritical IncidentSeverity = "critical"
+)
+
+type IncidentSourceType string
+
+const (
+	IncidentSourceLog    IncidentSourceType = "log"
+	IncidentSourceMetric IncidentSourceType = "metric"
+)
+
+type MetricPoint struct {
+	Timestamp time.Time `json:"timestamp"`
+	Value     float64   `json:"value"`
+}
+
+type MetricSeries struct {
+	Labels map[string]string `json:"labels"`
+	Points []MetricPoint     `json:"points"`
+}
+
+type MetricSnapshot struct {
+	MonitorID     string            `json:"monitor_id"`
+	MonitorName   string            `json:"monitor_name"`
+	DashboardUID  string            `json:"dashboard_uid,omitempty"`
+	PanelTitle    string            `json:"panel_title,omitempty"`
+	PromQL        string            `json:"promql"`
+	DetectorType  string            `json:"detector_type"`
+	Reason        string            `json:"reason"`
+	Direction     string            `json:"direction"`
+	BaselineAvg   float64           `json:"baseline_avg"`
+	RecentAvg     float64           `json:"recent_avg"`
+	PeakValue     float64           `json:"peak_value"`
+	PeakTime      time.Time         `json:"peak_time"`
+	ZScore        float64           `json:"z_score,omitempty"`
+	GrowthPct     float64           `json:"growth_pct,omitempty"`
+	SeriesLabels  map[string]string `json:"series_labels,omitempty"`
+	Points        []MetricPoint     `json:"points"`
+}
+
+type MetricDetectorType string
+
+const (
+	DetectorSpike     MetricDetectorType = "spike"
+	DetectorThreshold MetricDetectorType = "threshold"
+	DetectorTrend     MetricDetectorType = "trend"
+)
+
+type MetricMonitor struct {
+	ID              string             `json:"id"`
+	ProjectID       string             `json:"project_id"`
+	ProjectName     string             `json:"project_name,omitempty"`
+	Name            string             `json:"name"`
+	DashboardUID    string             `json:"dashboard_uid,omitempty"`
+	DashboardTitle  string             `json:"dashboard_title,omitempty"`
+	PanelID         int                `json:"panel_id,omitempty"`
+	DatasourceUID   string             `json:"datasource_uid"`
+	PromQLQuery     string             `json:"promql_query"`
+	DetectorType    MetricDetectorType `json:"detector_type"`
+	ThresholdMin    *float64           `json:"threshold_min,omitempty"`
+	ThresholdMax    *float64           `json:"threshold_max,omitempty"`
+	Sensitivity     float64            `json:"sensitivity"`
+	Direction       string             `json:"direction"` // "both" | "above" | "below"
+	LookbackMinutes int                `json:"lookback_minutes"`
+	StepSec         int                `json:"step_sec"`
+	Enabled         bool               `json:"enabled"`
+	LastCheckAt     *time.Time         `json:"last_check_at,omitempty"`
+	LastStatus      string             `json:"last_status"`
+	LastValue       *float64           `json:"last_value,omitempty"`
+	LastError       string             `json:"last_error,omitempty"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+}
+
+type DashboardPanelTarget struct {
+	RefID   string `json:"ref_id"`
+	Expr    string `json:"expr"`
+	RawExpr string `json:"raw_expr"`
+	Legend  string `json:"legend,omitempty"`
+}
+
+type DashboardPanel struct {
+	PanelID       int                    `json:"panel_id"`
+	Title         string                 `json:"title"`
+	Type          string                 `json:"type"`
+	DatasourceUID string                 `json:"datasource_uid"`
+	Targets       []DashboardPanelTarget `json:"targets"`
+}
+
+type DashboardImportResult struct {
+	DashboardUID   string            `json:"dashboard_uid"`
+	DashboardTitle string            `json:"dashboard_title"`
+	Variables      map[string]string `json:"variables"`
+	Panels         []DashboardPanel  `json:"panels"`
+}
+
+type Incident struct {
+	ID                 string             `json:"id"`
+	ProjectID          string             `json:"project_id"`
+	ProjectName        string             `json:"project_name,omitempty"`
+	SourceType         IncidentSourceType `json:"source_type"`
+	Fingerprint        string             `json:"fingerprint"`
+	Status             IncidentStatus     `json:"status"`
+	NeedsAction        bool               `json:"needs_action"`
+	Severity           IncidentSeverity   `json:"severity"`
+	Category           string             `json:"category"`
+	Summary            string             `json:"summary"`
+	RootCause          string             `json:"root_cause"`
+	RecommendedActions []string           `json:"recommended_actions"`
+	Evidence           []CodeEvidence     `json:"evidence"`
+	AgentSteps         []AgentStep        `json:"agent_steps"`
+	Confidence         float64            `json:"confidence"`
+	RawLog             string             `json:"raw_log"`
+	ContextLogs        []LogEntry         `json:"context_logs"`
+	MetricData         *MetricSnapshot    `json:"metric_data,omitempty"`
+	Labels             map[string]string  `json:"labels"`
+	Occurrences        int                `json:"occurrences"`
+	FirstSeenAt        time.Time          `json:"first_seen_at"`
+	LastSeenAt         time.Time          `json:"last_seen_at"`
+	AnalyzedAt         *time.Time         `json:"analyzed_at,omitempty"`
+	AnalysisError      string             `json:"analysis_error,omitempty"`
+	LLMModelUsed       string             `json:"llm_model_used,omitempty"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+}
+
+type IncidentFilter struct {
+	ProjectID   string
+	Status      string
+	Severity    string
+	NeedsAction *bool
+	Search      string
+	Limit       int
+	Offset      int
+}
+
+type IncidentStats struct {
+	Total       int `json:"total"`
+	Open        int `json:"open"`
+	NeedsAction int `json:"needs_action"`
+	Critical    int `json:"critical"`
+	High        int `json:"high"`
+	Ignored     int `json:"ignored"`
+	Resolved    int `json:"resolved"`
+}
+
+type ScanRun struct {
+	ID           string     `json:"id"`
+	ProjectID    string     `json:"project_id"`
+	ProjectName  string     `json:"project_name,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	Status       string     `json:"status"`
+	LogsFetched  int        `json:"logs_fetched"`
+	UniqueErrors int        `json:"unique_errors"`
+	NewIncidents int        `json:"new_incidents"`
+	ErrorMessage string     `json:"error_message,omitempty"`
+}

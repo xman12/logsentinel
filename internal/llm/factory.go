@@ -1,0 +1,22 @@
+package llm
+
+import (
+	"fmt"
+
+	"logsentinel/internal/model"
+)
+
+func NewProviderFromProfile(p model.LLMProfile) (Provider, error) {
+	switch p.ProviderType {
+	case model.LLMProviderOpenAICompat, "":
+		baseURL := p.BaseURL
+		if baseURL == "" && p.IsLocal {
+			baseURL = "http://localhost:11434/v1"
+		}
+		return NewOpenAICompatProvider(baseURL, p.APIKey, p.Model, p.TimeoutSec), nil
+	case model.LLMProviderAnthropic:
+		return NewAnthropicProvider(p.BaseURL, p.APIKey, p.Model, p.TimeoutSec), nil
+	default:
+		return nil, fmt.Errorf("unsupported llm provider type: %s", p.ProviderType)
+	}
+}

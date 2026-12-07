@@ -1,0 +1,487 @@
+import { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  FolderGit2,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../api';
+import type { GrafanaConnection, LLMProfile, LokiDatasource, Project, ScanRun } from '../types';
+import { formatTime } from './badges';
+
+export function ProjectsPage() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
+  const [llms, setLlms] = useState<LLMProfile[]>([]);
+  const [runs, setRuns] = useState<ScanRun[]>([]);
+  const [datasources, setDatasources] = useState<LokiDatasource[]>([]);
+
+  // Form state
+  const [name, setName] = useState('');
+  const [grafanaId, setGrafanaId] = useState('');
+  const [lokiUid, setLokiUid] = useState('');
+  const [logql, setLogql] = useState('{app="my-service"} |~ "(?i)(error|panic|fatal|exception)"');
+  const [excludesText, setExcludesText] = useState('');
+  const [gitlabUrl, setGitlabUrl] = useState('');
+  const [gitlabToken, setGitlabToken] = useState('');
+  const [gitBranch, setGitBranch] = useState('main');
+  const [llmId, setLlmId] = useState('');
+  const [pollSec, setPollSec] = useState(120);
+  const [lookbackMin, setLookbackMin] = useState(15);
+
+  const [gitTest, setGitTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [scanningId, setScanningId] = useState<string | null>(null);
+  const [scanMsg, setScanMsg] = useState<Record<string, string>>({});
+  const [formErr, setFormErr] = useState('');
+
+  const load = async () => {
+    const [p, g, l, r] = await Promise.all([
+      api.listProjects(),
+      api.listGrafana(),
+      api.listLLMProfiles(),
+      api.listScanRuns(),
+    ]);
+    setProjects(p);
+    setGrafanas(g);
+    setLlms(l);
+    setRuns(r);
+    if (!grafanaId && g.length > 0) setGrafanaId(g[0].id);
+    if (!llmId && l.length > 0) setLlmId(l[0].id);
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!grafanaId) {
+      setDatasources([]);
+      return;
+    }
+    api
+      .listLokiDatasources(grafanaId)
+      .then((ds) => {
+        setDatasources(ds);
+        if (ds.length > 0 && !lokiUid) {
+          setLokiUid(ds[0].uid);
+        }
+      })
+      .catch(() => setDatasources([]));
+  }, [grafanaId, lokiUid]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormErr('');
+    try {
+      const exclude_patterns = excludesText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api.createProject({
+        name,
+        grafana_connection_id: grafanaId,
+        loki_datasource_uid: lokiUid,
+        logql_query: logql,
+        exclude_patterns,
+        gitlab_repo_url: gitlabUrl,
+        gitlab_token: gitlabToken,
+        git_branch: gitBranch || 'main',
+        llm_profile_id: llmId,
+        poll_interval_sec: pollSec,
+        lookback_minutes: lookbackMin,
+        enabled: true,
+      });
+      setName('');
+      setGitlabUrl('');
+      setGitlabToken('');
+      setExcludesText('');
+      setGitTest(null);
+      await load();
+    } catch (err) {
+      setFormErr((err as Error).message);
+    }
+  };
+
+  const testGitLab = async () => {
+    setGitTest(null);
+    try {
+      const res = await api.testGitLab(gitlabUrl, gitlabToken, gitBranch);
+      setGitTest({
+        ok: res.ok,
+        msg: res.ok ? 'Доступ к репозиторию GitLab подтверждён!' : res.error || 'Нет доступа',
+      });
+    } catch (e) {
+      setGitTest({ ok: false, msg: (e as Error).message });
+    }
+  };
+
+  const triggerScan = async (id: string) => {
+    setScanningId(id);
+    setScanMsg((prev) => ({ ...prev, [id]: 'Идёт опрос Loki и анализ...' }));
+    try {
+      const res = await api.scanProject(id);
+      if (res.ok && res.run) {
+        setScanMsg((prev) => ({
+          ...prev,
+          [id]: `Готово: логов ${res.run!.logs_fetched}, уник. ошибок ${res.run!.unique_errors}, новых инцидентов ${res.run!.new_incidents}`,
+        }));
+      } else {
+        setScanMsg((prev) => ({ ...prev, [id]: `Ошибка: ${res.error || 'неизвестно'}` }));
+      }
+      await load();
+    } catch (e) {
+      setScanMsg((prev) => ({ ...prev, [id]: `Ошибка: ${(e as Error).message}` }));
+    } finally {
+      setScanningId(null);
+    }
+  };
+
+  const toggleEnabled = async (p: Project) => {
+    await api.updateProject(p.id, { ...p, enabled: !p.enabled });
+    await load();
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-100">Проекты мониторинга</h1>
+        <p className="text-sm text-slate-400 mt-0.5">
+          Свяжите LogQL-запрос в Grafana Loki с репозиторием GitLab и профилем LLM
+        </p>
+      </div>
+
+      {/* Create Project Form */}
+      <form onSubmit={handleCreate} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+        <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
+          <FolderGit2 className="w-5 h-5 text-indigo-400" /> Добавить проект
+        </div>
+
+        {(grafanas.length === 0 || llms.length === 0) && (
+          <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+            Перед созданием проекта добавьте хотя бы одно подключение к Grafana и один LLM-профиль во вкладке «Подключения».
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Название проекта</label>
+            <input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Billing API"
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Grafana</label>
+            <select
+              required
+              value={grafanaId}
+              onChange={(e) => {
+                setGrafanaId(e.target.value);
+                setLokiUid('');
+              }}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            >
+              <option value="">Выберите Grafana</option>
+              {grafanas.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Loki Datasource UID</label>
+            {datasources.length > 0 ? (
+              <select
+                required
+                value={lokiUid}
+                onChange={(e) => setLokiUid(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              >
+                {datasources.map((d) => (
+                  <option key={d.uid} value={d.uid}>
+                    {d.name} ({d.uid})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                required
+                value={lokiUid}
+                onChange={(e) => setLokiUid(e.target.value)}
+                placeholder="P8E80F9AEF21F6940"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">LogQL-запрос для поиска ошибок</label>
+            <input
+              required
+              value={logql}
+              onChange={(e) => setLogql(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Профиль LLM</label>
+            <select
+              required
+              value={llmId}
+              onChange={(e) => setLlmId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            >
+              <option value="">Выберите LLM</option>
+              {llms.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} ({l.model})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="md:col-span-1">
+            <label className="block text-xs text-slate-400 mb-1">GitLab Repository URL</label>
+            <input
+              required
+              value={gitlabUrl}
+              onChange={(e) => setGitlabUrl(e.target.value)}
+              placeholder="https://gitlab.com/group/service.git"
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">GitLab Access Token (read_repository)</label>
+            <input
+              type="password"
+              value={gitlabToken}
+              onChange={(e) => setGitlabToken(e.target.value)}
+              placeholder="glpat-..."
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Ветка</label>
+            <input
+              value={gitBranch}
+              onChange={(e) => setGitBranch(e.target.value)}
+              placeholder="main"
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Интервал опроса (сек)</label>
+            <input
+              type="number"
+              min={15}
+              value={pollSec}
+              onChange={(e) => setPollSec(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Глубина выборки Loki (мин)</label>
+            <input
+              type="number"
+              min={1}
+              value={lookbackMin}
+              onChange={(e) => setLookbackMin(Number(e.target.value))}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              Игнорируемые regex (по одному на строку)
+            </label>
+            <textarea
+              rows={2}
+              value={excludesText}
+              onChange={(e) => setExcludesText(e.target.value)}
+              placeholder="context canceled&#10;healthcheck"
+              className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono"
+            />
+          </div>
+        </div>
+
+        {gitTest && (
+          <div
+            className={`p-2.5 rounded-lg text-xs flex items-center gap-2 border ${
+              gitTest.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+            }`}
+          >
+            {gitTest.ok ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+            <span>{gitTest.msg}</span>
+          </div>
+        )}
+        {formErr && (
+          <div className="p-2.5 rounded-lg text-xs bg-rose-500/10 border border-rose-500/30 text-rose-300">
+            {formErr}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            disabled={!gitlabUrl}
+            onClick={testGitLab}
+            className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
+          >
+            Проверить GitLab
+          </button>
+          <button
+            type="submit"
+            disabled={grafanas.length === 0 || llms.length === 0}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> Создать проект
+          </button>
+        </div>
+      </form>
+
+      {/* Projects List */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-300">Активные проекты ({projects.length})</h2>
+        {projects.length === 0 ? (
+          <div className="p-6 rounded-xl bg-slate-900/50 border border-slate-800 text-xs text-slate-500">
+            Проекты пока не добавлены.
+          </div>
+        ) : (
+          projects.map((p) => (
+            <div key={p.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-base text-slate-100">{p.name}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                        p.enabled
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          : 'bg-slate-700 text-slate-400 border-slate-600'
+                      }`}
+                    >
+                      {p.enabled ? 'АКТИВЕН' : 'ПАУЗА'}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      опрос каждые {p.poll_interval_sec}с • окно {p.lookback_minutes}м
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-400 mt-1">
+                    LogQL: <span className="text-slate-200">{p.logql_query}</span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-500 mt-0.5">
+                    GitLab: {p.gitlab_repo_url} ({p.git_branch})
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    disabled={scanningId === p.id}
+                    onClick={() => triggerScan(p.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${scanningId === p.id ? 'animate-spin' : ''}`} />
+                    Проверить сейчас
+                  </button>
+                  <button
+                    onClick={() => toggleEnabled(p)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                  >
+                    {p.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                    {p.enabled ? 'Пауза' : 'Запустить'}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!confirm(`Удалить проект "${p.name}" и все его инциденты?`)) return;
+                      await api.deleteProject(p.id);
+                      await load();
+                    }}
+                    className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {(p.last_scan_at || scanMsg[p.id]) && (
+                <div className="text-xs text-slate-400 flex flex-wrap items-center gap-3 pt-1 border-t border-slate-800/80">
+                  {p.last_scan_at && (
+                    <span>
+                      Последний скан: {formatTime(p.last_scan_at)} ({p.last_scan_status || 'ok'})
+                    </span>
+                  )}
+                  {p.last_scan_error && <span className="text-rose-400">Ошибка: {p.last_scan_error}</span>}
+                  {scanMsg[p.id] && <span className="text-indigo-300">{scanMsg[p.id]}</span>}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </section>
+
+      {/* Recent Scan Runs */}
+      {runs.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-slate-300">История сканирований</h2>
+          <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="px-4 py-2.5">Время</th>
+                  <th className="px-4 py-2.5">Проект</th>
+                  <th className="px-4 py-2.5">Статус</th>
+                  <th className="px-4 py-2.5">Логов</th>
+                  <th className="px-4 py-2.5">Уник. ошибок</th>
+                  <th className="px-4 py-2.5">Новых инцидентов</th>
+                  <th className="px-4 py-2.5">Детали</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {runs.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 py-2 text-slate-400">{formatTime(r.started_at)}</td>
+                    <td className="px-4 py-2 font-medium text-slate-200">{r.project_name || r.project_id}</td>
+                    <td className="px-4 py-2">
+                      <span
+                        className={
+                          r.status === 'success'
+                            ? 'text-emerald-400'
+                            : r.status === 'error'
+                              ? 'text-rose-400'
+                              : 'text-amber-300'
+                        }
+                      >
+                        {r.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2">{r.logs_fetched}</td>
+                    <td className="px-4 py-2">{r.unique_errors}</td>
+                    <td className="px-4 py-2 font-semibold text-indigo-300">{r.new_incidents}</td>
+                    <td className="px-4 py-2 text-rose-400 max-w-xs truncate">{r.error_message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

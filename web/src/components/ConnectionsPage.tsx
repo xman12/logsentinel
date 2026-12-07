@@ -1,0 +1,634 @@
+import { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  Database,
+  Plus,
+  Server,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  GrafanaAuthType,
+  GrafanaConnection,
+  LLMProfile,
+  LLMProviderType,
+  LokiDatasource,
+} from '../types';
+
+export function ConnectionsPage() {
+  const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
+  const [llms, setLlms] = useState<LLMProfile[]>([]);
+
+  // Grafana form
+  const [gName, setGName] = useState('');
+  const [gUrl, setGUrl] = useState('');
+  const [gAuthType, setGAuthType] = useState<GrafanaAuthType>('basic');
+  const [gUsername, setGUsername] = useState('');
+  const [gPassword, setGPassword] = useState('');
+  const [gToken, setGToken] = useState('');
+  const [gTest, setGTest] = useState<{ ok: boolean; msg: string; ds?: LokiDatasource[] } | null>(null);
+  const [gBusy, setGBusy] = useState(false);
+
+  // LLM form
+  const [lName, setLName] = useState('');
+  const [lProvider, setLProvider] = useState<LLMProviderType>('openai_compat');
+  const [lLocal, setLLocal] = useState(true);
+  const [lBaseUrl, setLBaseUrl] = useState('http://localhost:11434/v1');
+  const [lModel, setLModel] = useState('qwen2.5-coder:14b');
+  const [lApiKey, setLApiKey] = useState('');
+  const [lUseTools, setLUseTools] = useState(true);
+  const [lScrubPii, setLScrubPii] = useState(false);
+  const [lTest, setLTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [lBusy, setLBusy] = useState(false);
+
+  const [savedTestMsg, setSavedTestMsg] = useState<Record<string, { ok: boolean; msg: string }>>({});
+
+  const load = async () => {
+    const [g, l] = await Promise.all([api.listGrafana(), api.listLLMProfiles()]);
+    setGrafanas(g);
+    setLlms(l);
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'openrouter' | 'anthropic') => {
+    setLTest(null);
+    if (preset === 'ollama') {
+      setLName('Local Ollama');
+      setLProvider('openai_compat');
+      setLLocal(true);
+      setLBaseUrl('http://localhost:11434/v1');
+      setLModel('qwen2.5-coder:14b');
+      setLApiKey('');
+      setLUseTools(true);
+      setLScrubPii(false);
+    } else if (preset === 'vllm') {
+      setLName('Local vLLM / LM Studio');
+      setLProvider('openai_compat');
+      setLLocal(true);
+      setLBaseUrl('http://localhost:1234/v1');
+      setLModel('local-model');
+      setLApiKey('');
+      setLUseTools(false);
+      setLScrubPii(false);
+    } else if (preset === 'openai') {
+      setLName('OpenAI GPT-4o');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://api.openai.com/v1');
+      setLModel('gpt-4o-mini');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'openrouter') {
+      setLName('OpenRouter');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://openrouter.ai/api/v1');
+      setLModel('anthropic/claude-3.5-sonnet');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'anthropic') {
+      setLName('Anthropic Claude');
+      setLProvider('anthropic');
+      setLLocal(false);
+      setLBaseUrl('https://api.anthropic.com');
+      setLModel('claude-3-5-sonnet-latest');
+      setLUseTools(true);
+      setLScrubPii(true);
+    }
+  };
+
+  const testGrafanaForm = async () => {
+    setGBusy(true);
+    setGTest(null);
+    try {
+      const res = await api.testGrafanaDirect({
+        base_url: gUrl,
+        auth_type: gAuthType,
+        api_token: gAuthType === 'token' ? gToken : '',
+        username: gAuthType === 'basic' ? gUsername : '',
+        password: gAuthType === 'basic' ? gPassword : '',
+      });
+      if (res.ok) {
+        const names = (res.loki_datasources || []).map((d) => `${d.name} (${d.uid})`).join(', ');
+        setGTest({
+          ok: true,
+          msg: names ? `Успешно! Найдены Loki datasources: ${names}` : 'Подключение есть, но Loki datasources не найдены',
+          ds: res.loki_datasources,
+        });
+      } else {
+        setGTest({ ok: false, msg: res.error || 'Ошибка подключения' });
+      }
+    } catch (e) {
+      setGTest({ ok: false, msg: (e as Error).message });
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const createGrafana = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGBusy(true);
+    try {
+      await api.createGrafana({
+        name: gName,
+        base_url: gUrl,
+        auth_type: gAuthType,
+        api_token: gAuthType === 'token' ? gToken : '',
+        username: gAuthType === 'basic' ? gUsername : '',
+        password: gAuthType === 'basic' ? gPassword : '',
+      });
+      setGName('');
+      setGUrl('');
+      setGUsername('');
+      setGPassword('');
+      setGToken('');
+      setGTest(null);
+      await load();
+    } catch (err) {
+      setGTest({ ok: false, msg: (err as Error).message });
+    } finally {
+      setGBusy(false);
+    }
+  };
+
+  const testLLMForm = async () => {
+    setLBusy(true);
+    setLTest(null);
+    try {
+      const res = await api.testLLMDirect({
+        provider_type: lProvider,
+        is_local: lLocal,
+        base_url: lBaseUrl,
+        model: lModel,
+        api_key: lApiKey,
+      });
+      if (res.ok) {
+        setLTest({ ok: true, msg: `Успешно! Ответ модели: "${res.reply}"` });
+      } else {
+        setLTest({ ok: false, msg: res.error || 'Ошибка подключения' });
+      }
+    } catch (e) {
+      setLTest({ ok: false, msg: (e as Error).message });
+    } finally {
+      setLBusy(false);
+    }
+  };
+
+  const createLLM = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLBusy(true);
+    try {
+      await api.createLLMProfile({
+        name: lName,
+        provider_type: lProvider,
+        is_local: lLocal,
+        base_url: lBaseUrl,
+        model: lModel,
+        api_key: lApiKey,
+        use_tools: lUseTools,
+        scrub_pii: lScrubPii,
+        temperature: 0.1,
+        max_tokens: 2048,
+        timeout_sec: 120,
+      });
+      setLName('');
+      setLApiKey('');
+      setLTest(null);
+      await load();
+    } catch (err) {
+      setLTest({ ok: false, msg: (err as Error).message });
+    } finally {
+      setLBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-100">Подключения (Grafana & LLM)</h1>
+        <p className="text-sm text-slate-400 mt-0.5">
+          Токены и API-ключи шифруются локально (AES-256-GCM) перед сохранением в SQLite
+        </p>
+      </div>
+
+      {/* Grafana Section */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form onSubmit={createGrafana} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
+            <Database className="w-5 h-5 text-orange-400" /> Новое подключение к Grafana
+          </div>
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Название</label>
+              <input
+                required
+                value={gName}
+                onChange={(e) => setGName(e.target.value)}
+                placeholder="Prod Grafana"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Grafana URL</label>
+              <input
+                required
+                value={gUrl}
+                onChange={(e) => setGUrl(e.target.value)}
+                placeholder="https://grafana.company.local"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1.5">Способ авторизации</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGAuthType('basic');
+                    setGTest(null);
+                  }}
+                  className={`px-3 py-2 rounded-lg text-xs font-medium border transition ${
+                    gAuthType === 'basic'
+                      ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Логин и пароль (Viewer OK)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGAuthType('token');
+                    setGTest(null);
+                  }}
+                  className={`px-3 py-2 rounded-lg text-xs font-medium border transition ${
+                    gAuthType === 'token'
+                      ? 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Service Account Token
+                </button>
+              </div>
+            </div>
+
+            {gAuthType === 'basic' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Логин / Email</label>
+                  <input
+                    required
+                    value={gUsername}
+                    onChange={(e) => setGUsername(e.target.value)}
+                    placeholder="user@company.com"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Пароль</label>
+                  <input
+                    required
+                    type="password"
+                    value={gPassword}
+                    onChange={(e) => setGPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Service Account Token (read-only для Loki)
+                </label>
+                <input
+                  type="password"
+                  value={gToken}
+                  onChange={(e) => setGToken(e.target.value)}
+                  placeholder="glsa_..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+            )}
+          </div>
+
+          {gTest && <TestResultBanner ok={gTest.ok} msg={gTest.msg} />}
+
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={gBusy || !gUrl}
+              onClick={testGrafanaForm}
+              className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
+            >
+              Проверить
+            </button>
+            <button
+              type="submit"
+              disabled={gBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" /> Сохранить Grafana
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-3">
+          <h2 className="text-sm font-semibold text-slate-300">Сохранённые Grafana ({grafanas.length})</h2>
+          {grafanas.length === 0 ? (
+            <div className="p-6 rounded-xl bg-slate-900/50 border border-slate-800 text-xs text-slate-500">
+              Пока нет подключений к Grafana.
+            </div>
+          ) : (
+            grafanas.map((g) => (
+              <div key={g.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-slate-100">{g.name}</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700">
+                        {g.auth_type === 'basic' ? `LOGIN (${g.username})` : 'TOKEN'}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono text-slate-400 mt-0.5">{g.base_url}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={async () => {
+                        const r = await api.testGrafanaSaved(g.id);
+                        setSavedTestMsg((prev) => ({
+                          ...prev,
+                          [g.id]: {
+                            ok: r.ok,
+                            msg: r.ok
+                              ? `OK • Loki datasources: ${(r.loki_datasources || []).length}`
+                              : r.error || 'Ошибка',
+                          },
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                    >
+                      Тест
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!confirm('Удалить подключение к Grafana?')) return;
+                        try {
+                          await api.deleteGrafana(g.id);
+                          await load();
+                        } catch (e) {
+                          alert((e as Error).message);
+                        }
+                      }}
+                      className="p-1.5 rounded text-rose-400 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                {savedTestMsg[g.id] && (
+                  <TestResultBanner ok={savedTestMsg[g.id].ok} msg={savedTestMsg[g.id].msg} />
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* LLM Section */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-slate-800">
+        <form onSubmit={createLLM} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
+              <Cpu className="w-5 h-5 text-indigo-400" /> Новый профиль LLM
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['ollama', 'Ollama (Local)'],
+                  ['vllm', 'vLLM / LM Studio'],
+                  ['openai', 'OpenAI'],
+                  ['openrouter', 'OpenRouter'],
+                  ['anthropic', 'Claude'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => applyPreset(id)}
+                  className="px-2 py-1 rounded text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Название профиля</label>
+              <input
+                required
+                value={lName}
+                onChange={(e) => setLName(e.target.value)}
+                placeholder="Local Qwen / OpenAI"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Формат API</label>
+              <select
+                value={lProvider}
+                onChange={(e) => setLProvider(e.target.value as LLMProviderType)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+              >
+                <option value="openai_compat">OpenAI-compatible (Ollama, vLLM, OpenAI, OpenRouter)</option>
+                <option value="anthropic">Anthropic (Claude native API)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Base URL</label>
+              <input
+                required
+                value={lBaseUrl}
+                onChange={(e) => setLBaseUrl(e.target.value)}
+                placeholder="http://localhost:11434/v1"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Модель</label>
+              <input
+                required
+                value={lModel}
+                onChange={(e) => setLModel(e.target.value)}
+                placeholder="qwen2.5-coder:14b / gpt-4o-mini"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              API Key {lLocal && '(необязательно для локальных серверов)'}
+            </label>
+            <input
+              type="password"
+              value={lApiKey}
+              onChange={(e) => setLApiKey(e.target.value)}
+              placeholder={lLocal ? 'Оставьте пустым для Ollama' : 'sk-...'}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lLocal}
+                onChange={(e) => setLLocal(e.target.checked)}
+                className="rounded accent-indigo-500"
+              />
+              Локальная LLM
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lUseTools}
+                onChange={(e) => setLUseTools(e.target.checked)}
+                className="rounded accent-indigo-500"
+              />
+              Agentic Tool Calling (поиск/чтение кода моделью)
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lScrubPii}
+                onChange={(e) => setLScrubPii(e.target.checked)}
+                className="rounded accent-indigo-500"
+              />
+              Маскировать секреты/PII в логах
+            </label>
+          </div>
+
+          {lTest && <TestResultBanner ok={lTest.ok} msg={lTest.msg} />}
+
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={lBusy || !lModel}
+              onClick={testLLMForm}
+              className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
+            >
+              Проверить LLM
+            </button>
+            <button
+              type="submit"
+              disabled={lBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" /> Сохранить профиль
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-3">
+          <h2 className="text-sm font-semibold text-slate-300">Сохранённые LLM-профили ({llms.length})</h2>
+          {llms.length === 0 ? (
+            <div className="p-6 rounded-xl bg-slate-900/50 border border-slate-800 text-xs text-slate-500">
+              Пока нет LLM-профилей. Выберите пресет слева (например, Ollama или OpenAI) и сохраните.
+            </div>
+          ) : (
+            llms.map((p) => (
+              <div key={p.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-slate-100">{p.name}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                          p.is_local
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                        }`}
+                      >
+                        {p.is_local ? 'LOCAL' : 'CLOUD'}
+                      </span>
+                      {p.use_tools && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                          TOOLS
+                        </span>
+                      )}
+                      {p.scrub_pii && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          PII SCRUB
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs font-mono text-slate-400 mt-1 flex items-center gap-1.5">
+                      <Server className="w-3.5 h-3.5" /> {p.model} @ {p.base_url}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={async () => {
+                        const r = await api.testLLMSaved(p.id);
+                        setSavedTestMsg((prev) => ({
+                          ...prev,
+                          [p.id]: { ok: r.ok, msg: r.ok ? `OK (${r.reply})` : r.error || 'Ошибка' },
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                    >
+                      Тест
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (!confirm('Удалить профиль LLM?')) return;
+                        try {
+                          await api.deleteLLMProfile(p.id);
+                          await load();
+                        } catch (e) {
+                          alert((e as Error).message);
+                        }
+                      }}
+                      className="p-1.5 rounded text-rose-400 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                {savedTestMsg[p.id] && (
+                  <TestResultBanner ok={savedTestMsg[p.id].ok} msg={savedTestMsg[p.id].msg} />
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function TestResultBanner({ ok, msg }: { ok: boolean; msg: string }) {
+  return (
+    <div
+      className={`p-2.5 rounded-lg text-xs flex items-start gap-2 border ${
+        ok
+          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+          : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+      }`}
+    >
+      {ok ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <XCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+      <span className="break-all">{msg}</span>
+    </div>
+  );
+}
