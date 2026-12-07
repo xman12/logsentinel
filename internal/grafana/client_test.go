@@ -39,6 +39,12 @@ func TestGrafanaClientListAndQuery(t *testing.T) {
 					}]
 				}
 			}`))
+		case "/api/datasources/proxy/uid/loki-1/loki/api/v1/labels":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"success","data":["pod","app","namespace"]}`))
+		case "/api/datasources/proxy/uid/loki-1/loki/api/v1/label/app/values":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"success","data":["orders","billing"]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -54,6 +60,15 @@ func TestGrafanaClientListAndQuery(t *testing.T) {
 	}
 	if len(ds) != 1 || ds[0].UID != "loki-1" {
 		t.Fatalf("unexpected datasources: %+v", ds)
+	}
+
+	labels, err := c.ListLokiLabels(ctx, "loki-1")
+	if err != nil || len(labels) != 3 || labels[0] != "app" {
+		t.Fatalf("unexpected labels: %+v err=%v", labels, err)
+	}
+	vals, err := c.ListLokiLabelValues(ctx, "loki-1", "app")
+	if err != nil || len(vals) != 2 || vals[0] != "billing" {
+		t.Fatalf("unexpected label values: %+v err=%v", vals, err)
 	}
 
 	entries, err := c.QueryRange(ctx, "loki-1", `{app="billing"}`, time.Now().Add(-time.Hour), time.Now(), 50)

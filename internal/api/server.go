@@ -53,6 +53,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/grafana-connections/test", s.handleTestGrafanaDirect)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/test", s.handleTestGrafanaSaved)
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/datasources", s.handleListGrafanaDatasources)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/loki/{uid}/labels", s.handleListLokiLabels)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/loki/{uid}/labels/{label}/values", s.handleListLokiLabelValues)
+	s.mux.HandleFunc("POST /api/grafana-connections/{id}/loki/{uid}/preview", s.handlePreviewLokiQuery)
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/metric-datasources", s.handleListMetricDatasources)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/import-dashboard", s.handleImportGrafanaDashboard)
 

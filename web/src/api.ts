@@ -5,6 +5,7 @@ import type {
   IncidentStats,
   IncidentStatus,
   LLMProfile,
+  LogEntry,
   LokiDatasource,
   MetricCheckResult,
   MetricMonitor,
@@ -66,6 +67,20 @@ export const api = {
     ),
   listLokiDatasources: (grafanaId: string) =>
     request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/datasources`),
+  listLokiLabels: (grafanaId: string, lokiUid: string) =>
+    request<string[]>(`/api/grafana-connections/${grafanaId}/loki/${encodeURIComponent(lokiUid)}/labels`),
+  listLokiLabelValues: (grafanaId: string, lokiUid: string, label: string) =>
+    request<string[]>(
+      `/api/grafana-connections/${grafanaId}/loki/${encodeURIComponent(lokiUid)}/labels/${encodeURIComponent(label)}/values`
+    ),
+  previewLokiQuery: (grafanaId: string, lokiUid: string, logql: string, lookback_minutes = 60) =>
+    request<{ ok: boolean; count?: number; entries?: LogEntry[]; error?: string }>(
+      `/api/grafana-connections/${grafanaId}/loki/${encodeURIComponent(lokiUid)}/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ logql, lookback_minutes, limit: 10 }),
+      }
+    ),
   listMetricDatasources: (grafanaId: string) =>
     request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/metric-datasources`),
   importGrafanaDashboard: (grafanaId: string, dashboard_url: string) =>

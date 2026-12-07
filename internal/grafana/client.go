@@ -239,6 +239,52 @@ func (c *Client) listLokiFromFrontendSettings(ctx context.Context) ([]model.Loki
 	return loki, nil
 }
 
+type lokiListResponse struct {
+	Status string   `json:"status"`
+	Data   []string `json:"data"`
+}
+
+// ListLokiLabels fetches active label names from Loki over the last 24 hours.
+func (c *Client) ListLokiLabels(ctx context.Context, datasourceUID string) ([]string, error) {
+	now := time.Now().UTC()
+	q := url.Values{}
+	q.Set("start", strconv.FormatInt(now.Add(-24*time.Hour).UnixNano(), 10))
+	q.Set("end", strconv.FormatInt(now.UnixNano(), 10))
+
+	path := fmt.Sprintf("/api/datasources/proxy/uid/%s/loki/api/v1/labels", url.PathEscape(datasourceUID))
+	body, _, err := c.doRequest(ctx, http.MethodGet, path, q)
+	if err != nil {
+		return nil, err
+	}
+	var parsed lokiListResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("decode loki labels: %w", err)
+	}
+	sort.Strings(parsed.Data)
+	return parsed.Data, nil
+}
+
+// ListLokiLabelValues fetches values for a specific Loki label over the last 24 hours.
+func (c *Client) ListLokiLabelValues(ctx context.Context, datasourceUID, labelName string) ([]string, error) {
+	now := time.Now().UTC()
+	q := url.Values{}
+	q.Set("start", strconv.FormatInt(now.Add(-24*time.Hour).UnixNano(), 10))
+	q.Set("end", strconv.FormatInt(now.UnixNano(), 10))
+
+	path := fmt.Sprintf("/api/datasources/proxy/uid/%s/loki/api/v1/label/%s/values",
+		url.PathEscape(datasourceUID), url.PathEscape(labelName))
+	body, _, err := c.doRequest(ctx, http.MethodGet, path, q)
+	if err != nil {
+		return nil, err
+	}
+	var parsed lokiListResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("decode loki label values: %w", err)
+	}
+	sort.Strings(parsed.Data)
+	return parsed.Data, nil
+}
+
 type lokiQueryResponse struct {
 	Status string `json:"status"`
 	Data   struct {

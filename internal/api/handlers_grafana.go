@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"logsentinel/internal/grafana"
 	"logsentinel/internal/model"
@@ -114,4 +115,71 @@ func (s *Server) handleListGrafanaDatasources(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, ds)
+}
+
+func (s *Server) handleListLokiLabels(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.store.GetGrafanaConnection(r.Context(), r.PathValue("id"), true)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	client := grafana.NewClientFromConnection(conn)
+	labels, err := client.ListLokiLabels(r.Context(), r.PathValue("uid"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, labels)
+}
+
+func (s *Server) handleListLokiLabelValues(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.store.GetGrafanaConnection(r.Context(), r.PathValue("id"), true)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	client := grafana.NewClientFromConnection(conn)
+	values, err := client.ListLokiLabelValues(r.Context(), r.PathValue("uid"), r.PathValue("label"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, values)
+}
+
+func (s *Server) handlePreviewLokiQuery(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.store.GetGrafanaConnection(r.Context(), r.PathValue("id"), true)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	var req struct {
+		LogQL           string `json:"logql"`
+		LookbackMinutes int    `json:"lookback_minutes"`
+		Limit           int    `json:"limit"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.LogQL) == "" {
+		writeError(w, http.StatusBadRequest, "logql is required")
+		return
+	}
+	if req.LookbackMinutes <= 0 {
+		req.LookbackMinutes = 60
+	}
+	if req.Limit <= 0 || req.Limit > 50 {
+		req.Limit = 10
+	}
+
+	client := grafana.NewClientFromConnection(conn)
+	end := time.Now().UTC()
+	start := end.Add(-time.Duration(req.LookbackMinutes) * time.Minute)
+	entries, err := client.QueryRange(r.Context(), r.PathValue("uid"), req.LogQL, start, end, req.Limit)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(entries), "entries": entries})
 }

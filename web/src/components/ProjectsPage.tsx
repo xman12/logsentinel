@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Eye,
   FolderGit2,
+  Loader2,
   Pause,
   Play,
   Plus,
@@ -10,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api';
-import type { GrafanaConnection, LLMProfile, LokiDatasource, Project, ScanRun } from '../types';
+import type { GrafanaConnection, LLMProfile, LogEntry, LokiDatasource, Project, ScanRun } from '../types';
 import { formatTime } from './badges';
 
 export function ProjectsPage() {
@@ -43,6 +45,21 @@ export function ProjectsPage() {
   const [scanningId, setScanningId] = useState<string | null>(null);
   const [scanMsg, setScanMsg] = useState<Record<string, string>>({});
   const [formErr, setFormErr] = useState('');
+
+  // Loki LogQL helper state
+  const [lokiLabels, setLokiLabels] = useState<string[]>([]);
+  const [selectedLabel, setSelectedLabel] = useState('');
+  const [labelValues, setLabelValues] = useState<string[]>([]);
+  const [selectedLabelValue, setSelectedLabelValue] = useState('');
+  const [errorFilterPreset, setErrorFilterPreset] = useState<'regex' | 'json' | 'none'>('regex');
+  const [loadingLabels, setLoadingLabels] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{
+    ok: boolean;
+    count?: number;
+    entries?: LogEntry[];
+    error?: string;
+  } | null>(null);
 
   const load = async () => {
     const [p, g, l, r, lr] = await Promise.all([
@@ -81,6 +98,79 @@ export function ProjectsPage() {
       })
       .catch(() => setDatasources([]));
   }, [grafanaId, lokiUid]);
+
+  // Auto-load Loki labels when Grafana + Loki UID are selected
+  useEffect(() => {
+    if (!grafanaId || !lokiUid) {
+      setLokiLabels([]);
+      setSelectedLabel('');
+      setLabelValues([]);
+      setSelectedLabelValue('');
+      return;
+    }
+    setLoadingLabels(true);
+    api
+      .listLokiLabels(grafanaId, lokiUid)
+      .then((labels) => {
+        setLokiLabels(labels);
+        const preferred = ['app', 'service_name', 'service', 'container', 'compose_service', 'job', 'pod', 'namespace'];
+        const best = preferred.find((p) => labels.includes(p)) || labels[0] || '';
+        setSelectedLabel(best);
+      })
+      .catch(() => {
+        setLokiLabels([]);
+        setSelectedLabel('');
+      })
+      .finally(() => setLoadingLabels(false));
+  }, [grafanaId, lokiUid]);
+
+  // Load values whenever selected label changes
+  useEffect(() => {
+    if (!grafanaId || !lokiUid || !selectedLabel) {
+      setLabelValues([]);
+      setSelectedLabelValue('');
+      return;
+    }
+    api
+      .listLokiLabelValues(grafanaId, lokiUid, selectedLabel)
+      .then((vals) => {
+        setLabelValues(vals);
+        setSelectedLabelValue('');
+      })
+      .catch(() => {
+        setLabelValues([]);
+        setSelectedLabelValue('');
+      });
+  }, [grafanaId, lokiUid, selectedLabel]);
+
+  const applyLogQLHelper = (label: string, val: string, preset: 'regex' | 'json' | 'none') => {
+    if (!label || !val) return;
+    const escaped = val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const selector = `{${label}="${escaped}"}`;
+    if (preset === 'regex') {
+      setLogql(`${selector} |~ "(?i)(error|panic|fatal|exception)"`);
+    } else if (preset === 'json') {
+      setLogql(`${selector} | json | level=~"(?i)(error|fatal|panic)"`);
+    } else {
+      setLogql(selector);
+    }
+    if (!name) setName(val);
+    setPreviewResult(null);
+  };
+
+  const runLogQLPreview = async () => {
+    if (!grafanaId || !lokiUid || !logql.trim()) return;
+    setPreviewBusy(true);
+    setPreviewResult(null);
+    try {
+      const res = await api.previewLokiQuery(grafanaId, lokiUid, logql, Math.max(lookbackMin, 60));
+      setPreviewResult(res);
+    } catch (e) {
+      setPreviewResult({ ok: false, error: (e as Error).message });
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,32 +328,144 @@ export function ProjectsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">LogQL-запрос для поиска ошибок</label>
-            <input
-              required
-              value={logql}
-              onChange={(e) => setLogql(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
-            />
+        {/* Interactive Loki LogQL Builder + Preview */}
+        <div className="space-y-3 p-3.5 rounded-lg bg-slate-950/60 border border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-300">
+              Настройка выборки логов (LogQL)
+            </span>
+            {loadingLabels && (
+              <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> Загрузка лейблов из Loki...
+              </span>
+            )}
           </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Профиль LLM</label>
-            <select
-              required
-              value={llmId}
-              onChange={(e) => setLlmId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
-            >
-              <option value="">Выберите LLM</option>
-              {llms.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name} ({l.model})
-                </option>
-              ))}
-            </select>
+
+          {lokiLabels.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">1. Лейбл из вашего Loki</label>
+                <select
+                  value={selectedLabel}
+                  onChange={(e) => setSelectedLabel(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-200"
+                >
+                  {lokiLabels.map((lb) => (
+                    <option key={lb} value={lb}>
+                      {lb}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  2. Имя сервиса ({labelValues.length})
+                </label>
+                <select
+                  value={selectedLabelValue}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSelectedLabelValue(v);
+                    applyLogQLHelper(selectedLabel, v, errorFilterPreset);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono text-slate-200"
+                >
+                  <option value="">Выберите значение...</option>
+                  {labelValues.map((val) => (
+                    <option key={val} value={val}>
+                      {val}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">3. Фильтр ошибок</label>
+                <select
+                  value={errorFilterPreset}
+                  onChange={(e) => {
+                    const p = e.target.value as 'regex' | 'json' | 'none';
+                    setErrorFilterPreset(p);
+                    if (selectedLabel && selectedLabelValue) {
+                      applyLogQLHelper(selectedLabel, selectedLabelValue, p);
+                    }
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200"
+                >
+                  <option value="regex">Слова error / panic / fatal / exception</option>
+                  <option value="json">JSON: поле level = error / fatal</option>
+                  <option value="none">Без фильтра (показать все логи)</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div className="md:col-span-6">
+              <label className="block text-xs text-slate-400 mb-1">Итоговый LogQL-запрос</label>
+              <input
+                required
+                value={logql}
+                onChange={(e) => {
+                  setLogql(e.target.value);
+                  setPreviewResult(null);
+                }}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <button
+                type="button"
+                disabled={previewBusy || !grafanaId || !lokiUid || !logql.trim()}
+                onClick={runLogQLPreview}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 disabled:opacity-50"
+              >
+                {previewBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+                Предпросмотр
+              </button>
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-xs text-slate-400 mb-1">Профиль LLM</label>
+              <select
+                required
+                value={llmId}
+                onChange={(e) => setLlmId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+              >
+                <option value="">Выберите LLM</option>
+                {llms.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name} ({l.model})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
+
+          {previewResult && (
+            <div className="space-y-1.5">
+              {!previewResult.ok ? (
+                <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  Ошибка LogQL: {previewResult.error}
+                </div>
+              ) : (previewResult.entries || []).length === 0 ? (
+                <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                  Запрос валиден, но за последние {Math.max(lookbackMin, 60)} минут строк не найдено. Попробуйте выбрать фильтр «Без фильтра (все логи)», чтобы проверить, что сервис вообще пишет логи.
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg bg-black/60 border border-slate-800 space-y-1 max-h-48 overflow-y-auto">
+                  <div className="text-[11px] text-emerald-400 font-medium mb-1">
+                    Найдено строк: {previewResult.count} (показаны последние за {Math.max(lookbackMin, 60)} мин)
+                  </div>
+                  {(previewResult.entries || []).map((entry, i) => (
+                    <div key={i} className="text-[11px] font-mono text-slate-300 break-all leading-snug">
+                      <span className="text-slate-500 mr-2">[{formatTime(entry.timestamp)}]</span>
+                      {entry.line}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="space-y-3 p-3.5 rounded-lg bg-slate-950/60 border border-slate-800">
