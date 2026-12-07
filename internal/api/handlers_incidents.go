@@ -93,3 +93,43 @@ func (s *Server) handleDeleteIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (s *Server) handleClearIncidents(w http.ResponseWriter, r *http.Request) {
+	var req model.ClearIncidentsRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+
+	hasFilter := req.ProjectID != "" || req.Status != "" || len(req.Statuses) > 0 ||
+		req.Severity != "" || req.NeedsAction != nil || req.Search != ""
+
+	ctx := r.Context()
+	var (
+		deleted int
+		err     error
+	)
+	switch {
+	case len(req.IDs) > 0:
+		deleted, err = s.store.DeleteIncidentsByIDs(ctx, req.IDs)
+	case req.ClearAll && !hasFilter:
+		deleted, err = s.store.DeleteAllIncidents(ctx)
+	case hasFilter:
+		deleted, err = s.store.DeleteIncidents(ctx, model.IncidentFilter{
+			ProjectID:   req.ProjectID,
+			Status:      req.Status,
+			Statuses:    req.Statuses,
+			Severity:    req.Severity,
+			NeedsAction: req.NeedsAction,
+			Search:      req.Search,
+		})
+	default:
+		writeError(w, http.StatusBadRequest, "specify ids, filters, or clear_all=true")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, model.ClearIncidentsResult{Deleted: deleted})
+}

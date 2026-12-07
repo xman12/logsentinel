@@ -91,6 +91,7 @@ func (s *Server) registerRoutes() {
 	// Incidents
 	s.mux.HandleFunc("GET /api/incidents", s.handleListIncidents)
 	s.mux.HandleFunc("GET /api/incidents/stats", s.handleIncidentStats)
+	s.mux.HandleFunc("POST /api/incidents/clear", s.handleClearIncidents)
 	s.mux.HandleFunc("GET /api/incidents/{id}", s.handleGetIncident)
 	s.mux.HandleFunc("PATCH /api/incidents/{id}/status", s.handleUpdateIncidentStatus)
 	s.mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.handleReanalyzeIncident)

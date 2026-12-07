@@ -211,4 +211,18 @@ export const api = {
     request<Incident>(`/api/incidents/${id}/reanalyze`, { method: 'POST' }),
   deleteIncident: (id: string) =>
     request<void>(`/api/incidents/${id}`, { method: 'DELETE' }),
+  clearIncidents: (body: {
+    ids?: string[];
+    project_id?: string;
+    status?: string;
+    statuses?: string[];
+    severity?: string;
+    needs_action?: boolean;
+    search?: string;
+    clear_all?: boolean;
+  }) =>
+    request<{ deleted: number }>('/api/incidents/clear', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

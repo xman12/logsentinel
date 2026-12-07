@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  Eraser,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react';
 import { api } from '../api';
 import type { Incident, IncidentStats, Project } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
@@ -12,7 +21,10 @@ export function IncidentsPage() {
   const [stats, setStats] = useState<IncidentStats | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Incident | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [clearMenuOpen, setClearMenuOpen] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [autoRefreshSec, setAutoRefreshSec] = useState<number>(() => {
     const saved = Number(localStorage.getItem(AUTO_REFRESH_STORAGE_KEY));
@@ -29,6 +41,7 @@ export function IncidentsPage() {
   const [search, setSearch] = useState('');
 
   const inFlightRef = useRef(false);
+  const clearMenuRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (silent = false) => {
@@ -51,7 +64,15 @@ export function IncidentsPage() {
         setStats(st);
         setProjects(projs);
         setLastUpdated(new Date());
-        // Keep open detail modal in sync (e.g. while an incident transitions from analyzing -> open)
+        setSelectedIds((prev) => {
+          if (prev.size === 0) return prev;
+          const alive = new Set(incList.map((x) => x.id));
+          const next = new Set<string>();
+          prev.forEach((id) => {
+            if (alive.has(id)) next.add(id);
+          });
+          return next;
+        });
         setSelected((prev) => {
           if (!prev) return null;
           const fresh = incList.find((x) => x.id === prev.id);
@@ -92,6 +113,75 @@ export function IncidentsPage() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [autoRefreshSec, load]);
+
+  useEffect(() => {
+    if (!clearMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (clearMenuRef.current && !clearMenuRef.current.contains(e.target as Node)) {
+        setClearMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [clearMenuOpen]);
+
+  const allVisibleSelected = useMemo(
+    () => incidents.length > 0 && incidents.every((inc) => selectedIds.has(inc.id)),
+    [incidents, selectedIds]
+  );
+
+  const toggleOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => {
+    setSelectedIds((prev) => {
+      if (incidents.length === 0) return prev;
+      if (incidents.every((inc) => prev.has(inc.id))) {
+        const next = new Set(prev);
+        incidents.forEach((inc) => next.delete(inc.id));
+        return next;
+      }
+      const next = new Set(prev);
+      incidents.forEach((inc) => next.add(inc.id));
+      return next;
+    });
+  };
+
+  const runClear = async (
+    body: Parameters<typeof api.clearIncidents>[0],
+    confirmMsg: string
+  ) => {
+    if (!confirm(confirmMsg)) return;
+    setBusy(true);
+    setClearMenuOpen(false);
+    try {
+      const res = await api.clearIncidents(body);
+      setSelected(null);
+      setSelectedIds(new Set());
+      await load(false);
+      alert(res.deleted > 0 ? `Удалено инцидентов: ${res.deleted}` : 'Нечего удалять');
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteSelected = async () => {
+    if (selectedIds.size === 0) return;
+    await runClear(
+      { ids: Array.from(selectedIds) },
+      `Удалить выбранные инциденты (${selectedIds.size})?\n\nЕсли ошибка снова появится в Loki, она будет проанализирована заново.`
+    );
+  };
+
+  const hasActiveFilters = Boolean(projectId || status || severity || needsAction || search);
 
   return (
     <div className="space-y-6">
@@ -142,6 +232,84 @@ export function IncidentsPage() {
               </option>
             </select>
           </div>
+
+          <div className="relative" ref={clearMenuRef}>
+            <button
+              disabled={busy}
+              onClick={() => setClearMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50"
+            >
+              <Eraser className="w-4 h-4" /> Очистка
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            </button>
+            {clearMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-80 z-20 rounded-xl bg-slate-950 border border-slate-700 shadow-xl overflow-hidden">
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    runClear(
+                      {
+                        statuses: ['resolved', 'ignored'],
+                        ...(projectId ? { project_id: projectId } : {}),
+                      },
+                      projectId
+                        ? 'Удалить все решённые и игнорируемые инциденты выбранного проекта?'
+                        : 'Удалить все решённые и игнорируемые инциденты во всех проектах?'
+                    )
+                  }
+                  className="w-full text-left px-3.5 py-2.5 text-sm text-slate-200 hover:bg-slate-800 border-b border-slate-800"
+                >
+                  Очистить решённые и игнорируемые
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {projectId ? 'Только выбранный проект' : 'По всем проектам'}
+                  </div>
+                </button>
+                <button
+                  disabled={busy || !hasActiveFilters}
+                  onClick={() =>
+                    runClear(
+                      {
+                        ...(projectId ? { project_id: projectId } : {}),
+                        ...(status ? { status } : {}),
+                        ...(severity ? { severity } : {}),
+                        ...(needsAction ? { needs_action: needsAction === 'true' } : {}),
+                        ...(search ? { search } : {}),
+                      },
+                      'Удалить все инциденты, попадающие под текущие фильтры?'
+                    )
+                  }
+                  className="w-full text-left px-3.5 py-2.5 text-sm text-slate-200 hover:bg-slate-800 border-b border-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
+                >
+                  Очистить по текущим фильтрам
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {hasActiveFilters
+                      ? 'Удалит только то, что видно с учётом фильтров'
+                      : 'Сначала задайте фильтр'}
+                  </div>
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    runClear(
+                      projectId
+                        ? { project_id: projectId }
+                        : { clear_all: true },
+                      projectId
+                        ? 'Удалить ВСЕ инциденты выбранного проекта? Это необратимо.'
+                        : 'Удалить ВСЕ инциденты во всех проектах? Это необратимо.'
+                    )
+                  }
+                  className="w-full text-left px-3.5 py-2.5 text-sm text-rose-300 hover:bg-rose-500/10"
+                >
+                  {projectId ? 'Удалить все инциденты проекта' : 'Удалить все инциденты'}
+                  <div className="text-[11px] text-rose-400/70 mt-0.5">
+                    Повторные ошибки снова попадут в анализ
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             onClick={() => load(false)}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
@@ -218,66 +386,111 @@ export function IncidentsPage() {
         </select>
       </div>
 
+      {/* Bulk actions */}
+      {incidents.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+          <label className="inline-flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleAllVisible}
+              className="rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+            />
+            Выбрать все на экране
+            {selectedIds.size > 0 && (
+              <span className="text-xs text-slate-500">({selectedIds.size} выбрано)</span>
+            )}
+          </label>
+          <button
+            disabled={busy || selectedIds.size === 0}
+            onClick={deleteSelected}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 disabled:opacity-40"
+          >
+            <Trash2 className="w-4 h-4" /> Удалить выбранные
+            {selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+          </button>
+        </div>
+      )}
+
       {/* List */}
       {incidents.length === 0 ? (
         <div className="p-12 rounded-xl bg-slate-900/60 border border-slate-800 text-center space-y-2">
           <ShieldAlert className="w-10 h-10 text-slate-600 mx-auto" />
           <div className="text-slate-300 font-medium">Инцидентов пока нет</div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Настройте подключение к Grafana и LLM-профиль во вкладке «Подключения», добавьте проект с GitLab-репозиторием и запустите сканирование или протестируйте анализ лога вручную.
+            Настройте подключение к Grafana и LLM-профиль во вкладке «Подключения», добавьте проект с
+            GitLab-репозиторием и запустите сканирование или протестируйте анализ лога вручную.
           </p>
         </div>
       ) : (
         <div className="space-y-2.5">
           {incidents.map((inc) => (
-            <button
+            <div
               key={inc.id}
-              onClick={() => setSelected(inc)}
-              className="w-full text-left p-4 rounded-xl bg-slate-900 hover:bg-slate-800/80 border border-slate-800 hover:border-slate-700 transition flex flex-col gap-2"
+              className={`flex gap-3 p-4 rounded-xl bg-slate-900 border transition ${
+                selectedIds.has(inc.id)
+                  ? 'border-indigo-500/50 bg-slate-800/60'
+                  : 'border-slate-800 hover:border-slate-700 hover:bg-slate-800/80'
+              }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  {inc.needs_action ? (
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-400">
-                      <AlertCircle className="w-4 h-4" /> Нужна реакция
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
-                      <CheckCircle2 className="w-4 h-4" /> Без срочной реакции
-                    </span>
-                  )}
-                  <SeverityBadge severity={inc.severity} />
-                  <StatusBadge status={inc.status} />
-                  {inc.source_type === 'metric' && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-orange-500/20 text-orange-300 border border-orange-500/40">
-                      ГРАФИК
-                    </span>
-                  )}
-                  <CategoryLabel category={inc.category} />
-                  {inc.project_name && (
-                    <span className="text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
-                      {inc.project_name}
-                    </span>
-                  )}
+              <div className="pt-1">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(inc.id)}
+                  onChange={() => toggleOne(inc.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  className="rounded border-slate-600 bg-slate-950 text-indigo-500 focus:ring-indigo-500"
+                  aria-label="Выбрать инцидент"
+                />
+              </div>
+              <button
+                onClick={() => setSelected(inc)}
+                className="flex-1 min-w-0 text-left flex flex-col gap-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {inc.needs_action ? (
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-400">
+                        <AlertCircle className="w-4 h-4" /> Нужна реакция
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+                        <CheckCircle2 className="w-4 h-4" /> Без срочной реакции
+                      </span>
+                    )}
+                    <SeverityBadge severity={inc.severity} />
+                    <StatusBadge status={inc.status} />
+                    {inc.source_type === 'metric' && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                        ГРАФИК
+                      </span>
+                    )}
+                    <CategoryLabel category={inc.category} />
+                    {inc.project_name && (
+                      <span className="text-xs text-slate-400 px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                        {inc.project_name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-slate-500 flex items-center gap-3">
+                    <span>×{inc.occurrences}</span>
+                    <span>{formatTime(inc.last_seen_at)}</span>
+                  </div>
                 </div>
-                <div className="text-xs text-slate-500 flex items-center gap-3">
-                  <span>×{inc.occurrences}</span>
-                  <span>{formatTime(inc.last_seen_at)}</span>
+
+                <div className="text-sm font-semibold text-slate-100">
+                  {inc.summary || inc.raw_log.slice(0, 120)}
                 </div>
-              </div>
 
-              <div className="text-sm font-semibold text-slate-100">
-                {inc.summary || inc.raw_log.slice(0, 120)}
-              </div>
+                {inc.root_cause && (
+                  <p className="text-xs text-slate-400 line-clamp-2">{inc.root_cause}</p>
+                )}
 
-              {inc.root_cause && (
-                <p className="text-xs text-slate-400 line-clamp-2">{inc.root_cause}</p>
-              )}
-
-              <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">
-                {inc.raw_log}
-              </div>
-            </button>
+                <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">
+                  {inc.raw_log}
+                </div>
+              </button>
+            </div>
           ))}
         </div>
       )}
@@ -293,6 +506,11 @@ export function IncidentsPage() {
           }}
           onDeleted={(id) => {
             setSelected(null);
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            });
             setIncidents((prev) => prev.filter((x) => x.id !== id));
             api.getIncidentStats(projectId).then(setStats);
           }}

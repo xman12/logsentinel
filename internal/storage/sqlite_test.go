@@ -111,3 +111,73 @@ func TestStoreCRUDAndEncryption(t *testing.T) {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
+
+func TestDeleteAndClearIncidents(t *testing.T) {
+	dir := t.TempDir()
+	box, err := crypto.NewBox("unit-test-secret", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filepath.Join(dir, "test.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	gc, err := store.CreateGrafanaConnection(ctx, model.GrafanaConnection{
+		Name: "g", BaseURL: "http://g", APIToken: "t",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := store.CreateLLMProfile(ctx, model.LLMProfile{
+		Name: "l", ProviderType: model.LLMProviderOpenAICompat, BaseURL: "http://l", Model: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := store.CreateProject(ctx, model.Project{
+		Name: "p", GrafanaConnectionID: gc.ID, LokiDatasourceUID: "loki",
+		LogQLQuery: `{a="b"}`, GitLabRepoURL: "https://gitlab.com/a/b.git", LLMProfileID: prof.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mk := func(fp string, status model.IncidentStatus) model.Incident {
+		inc, err := store.CreateIncident(ctx, model.Incident{
+			ProjectID: proj.ID, Fingerprint: fp, Status: status, Severity: model.SeverityLow, RawLog: fp,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inc
+	}
+	a := mk("a", model.IncidentStatusOpen)
+	b := mk("b", model.IncidentStatusResolved)
+	c := mk("c", model.IncidentStatusIgnored)
+	_ = mk("d", model.IncidentStatusOpen)
+
+	n, err := store.DeleteIncidentsByIDs(ctx, []string{a.ID, "missing"})
+	if err != nil || n != 1 {
+		t.Fatalf("DeleteIncidentsByIDs: n=%d err=%v", n, err)
+	}
+
+	n, err = store.DeleteIncidents(ctx, model.IncidentFilter{
+		ProjectID: proj.ID,
+		Statuses:  []string{string(model.IncidentStatusResolved), string(model.IncidentStatusIgnored)},
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("DeleteIncidents statuses: n=%d err=%v (want 2, ids %s/%s)", n, err, b.ID, c.ID)
+	}
+
+	if _, err := store.DeleteIncidents(ctx, model.IncidentFilter{}); err == nil {
+		t.Fatal("expected refuse empty filter")
+	}
+
+	n, err = store.DeleteAllIncidents(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("DeleteAllIncidents: n=%d err=%v", n, err)
+	}
+}

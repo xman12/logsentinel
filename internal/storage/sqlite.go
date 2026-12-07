@@ -829,6 +829,108 @@ func (s *Store) DeleteIncident(ctx context.Context, id string) error {
 	return nil
 }
 
+func (s *Store) DeleteIncidentsByIDs(ctx context.Context, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	// Deduplicate while preserving order for stable SQL placeholders.
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return 0, nil
+	}
+
+	placeholders := make([]string, len(unique))
+	args := make([]any, len(unique))
+	for i, id := range unique {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM incidents WHERE id IN (`+strings.Join(placeholders, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (s *Store) DeleteIncidents(ctx context.Context, f model.IncidentFilter) (int, error) {
+	where, args := buildIncidentWhere(f)
+	if len(where) == 0 {
+		return 0, fmt.Errorf("refusing to delete all incidents without an explicit filter")
+	}
+	query := `DELETE FROM incidents WHERE ` + strings.Join(where, " AND ")
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (s *Store) DeleteAllIncidents(ctx context.Context) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM incidents`)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// buildIncidentWhere builds WHERE clauses for the incidents table (without i. alias).
+func buildIncidentWhere(f model.IncidentFilter) ([]string, []any) {
+	var where []string
+	var args []any
+
+	if f.ProjectID != "" {
+		where = append(where, "project_id = ?")
+		args = append(args, f.ProjectID)
+	}
+	statuses := f.Statuses
+	if f.Status != "" {
+		statuses = append(statuses, f.Status)
+	}
+	if len(statuses) == 1 {
+		where = append(where, "status = ?")
+		args = append(args, statuses[0])
+	} else if len(statuses) > 1 {
+		ph := make([]string, len(statuses))
+		for i, st := range statuses {
+			ph[i] = "?"
+			args = append(args, st)
+		}
+		where = append(where, "status IN ("+strings.Join(ph, ",")+")")
+	}
+	if f.Severity != "" {
+		where = append(where, "severity = ?")
+		args = append(args, f.Severity)
+	}
+	if f.NeedsAction != nil {
+		where = append(where, "needs_action = ?")
+		args = append(args, boolToInt(*f.NeedsAction))
+	}
+	if f.Search != "" {
+		q := "%" + strings.ToLower(strings.TrimSpace(f.Search)) + "%"
+		where = append(where, "(LOWER(summary) LIKE ? OR LOWER(raw_log) LIKE ? OR LOWER(root_cause) LIKE ?)")
+		args = append(args, q, q, q)
+	}
+	return where, args
+}
+
 func (s *Store) GetIncident(ctx context.Context, id string) (model.Incident, error) {
 	row := s.db.QueryRowContext(ctx, incidentSelectCols+` WHERE i.id=?`, id)
 	inc, err := scanIncident(row)

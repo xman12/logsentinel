@@ -247,11 +247,29 @@ type Incident struct {
 type IncidentFilter struct {
 	ProjectID   string
 	Status      string
+	Statuses    []string // multi-status filter (used by clear/bulk delete)
 	Severity    string
 	NeedsAction *bool
 	Search      string
 	Limit       int
 	Offset      int
+}
+
+// ClearIncidentsRequest deletes many incidents by explicit IDs or by filter.
+// At least one of IDs / filter fields / ClearAll must be provided.
+type ClearIncidentsRequest struct {
+	IDs         []string `json:"ids,omitempty"`
+	ProjectID   string   `json:"project_id,omitempty"`
+	Status      string   `json:"status,omitempty"`
+	Statuses    []string `json:"statuses,omitempty"`
+	Severity    string   `json:"severity,omitempty"`
+	NeedsAction *bool    `json:"needs_action,omitempty"`
+	Search      string   `json:"search,omitempty"`
+	ClearAll    bool     `json:"clear_all,omitempty"`
+}
+
+type ClearIncidentsResult struct {
+	Deleted int `json:"deleted"`
 }
 
 type IncidentStats struct {
