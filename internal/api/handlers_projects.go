@@ -2,6 +2,9 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -83,11 +86,45 @@ func (s *Server) handleTestGitLab(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if err := s.repos.TestAccess(r.Context(), req.RepoURL, req.Token, req.Branch); err != nil {
+	msg, err := s.repos.TestAccess(r.Context(), req.RepoURL, req.Token, req.Branch)
+	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
+}
+
+type localRepoEntry struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	HasGit bool   `json:"has_git"`
+}
+
+func (s *Server) handleListLocalRepos(w http.ResponseWriter, r *http.Request) {
+	root := os.Getenv("LOGSENTINEL_LOCAL_REPOS_DIR")
+	if root == "" {
+		root = "/repos"
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"root": root, "available": false, "repos": []localRepoEntry{}})
+		return
+	}
+	out := make([]localRepoEntry, 0)
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		full := filepath.Join(root, e.Name())
+		_, gitErr := os.Stat(filepath.Join(full, ".git"))
+		out = append(out, localRepoEntry{
+			Name:   e.Name(),
+			Path:   full,
+			HasGit: gitErr == nil,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, http.StatusOK, map[string]any{"root": root, "available": true, "repos": out})
 }
 
 func (s *Server) handleScanProject(w http.ResponseWriter, r *http.Request) {

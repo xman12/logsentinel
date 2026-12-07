@@ -10,10 +10,13 @@ services:
     environment:
       LOGSENTINEL_ADDR: ":8080"
       LOGSENTINEL_DATA_DIR: "/data"
+      LOGSENTINEL_LOCAL_REPOS_DIR: "/repos"
       LOGSENTINEL_LOG_LEVEL: "${LOGSENTINEL_LOG_LEVEL:-info}"
       LOGSENTINEL_ENCRYPTION_KEY: "${LOGSENTINEL_ENCRYPTION_KEY:-}"
     volumes:
       - logsentinel_data:/data
+      # Read-only mount of local projects folder (override with LOCAL_REPOS_DIR=/path/to/projects)
+      - "${LOCAL_REPOS_DIR:-${HOME}/code}:/repos:ro"
     # Allows reaching local Ollama/LM Studio running on the host via http://host.docker.internal:11434/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"

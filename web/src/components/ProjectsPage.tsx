@@ -19,6 +19,11 @@ export function ProjectsPage() {
   const [llms, setLlms] = useState<LLMProfile[]>([]);
   const [runs, setRuns] = useState<ScanRun[]>([]);
   const [datasources, setDatasources] = useState<LokiDatasource[]>([]);
+  const [localRepos, setLocalRepos] = useState<{
+    root: string;
+    available: boolean;
+    repos: { name: string; path: string; has_git: boolean }[];
+  }>({ root: '/repos', available: false, repos: [] });
 
   // Form state
   const [name, setName] = useState('');
@@ -26,6 +31,7 @@ export function ProjectsPage() {
   const [lokiUid, setLokiUid] = useState('');
   const [logql, setLogql] = useState('{app="my-service"} |~ "(?i)(error|panic|fatal|exception)"');
   const [excludesText, setExcludesText] = useState('');
+  const [repoMode, setRepoMode] = useState<'local' | 'gitlab'>('local');
   const [gitlabUrl, setGitlabUrl] = useState('');
   const [gitlabToken, setGitlabToken] = useState('');
   const [gitBranch, setGitBranch] = useState('main');
@@ -39,16 +45,18 @@ export function ProjectsPage() {
   const [formErr, setFormErr] = useState('');
 
   const load = async () => {
-    const [p, g, l, r] = await Promise.all([
+    const [p, g, l, r, lr] = await Promise.all([
       api.listProjects(),
       api.listGrafana(),
       api.listLLMProfiles(),
       api.listScanRuns(),
+      api.listLocalRepos().catch(() => ({ root: '/repos', available: false, repos: [] })),
     ]);
     setProjects(p);
     setGrafanas(g);
     setLlms(l);
     setRuns(r);
+    setLocalRepos(lr);
     if (!grafanaId && g.length > 0) setGrafanaId(g[0].id);
     if (!llmId && l.length > 0) setLlmId(l[0].id);
   };
@@ -110,10 +118,16 @@ export function ProjectsPage() {
   const testGitLab = async () => {
     setGitTest(null);
     try {
-      const res = await api.testGitLab(gitlabUrl, gitlabToken, gitBranch);
+      const res = await api.testGitLab(
+        gitlabUrl,
+        repoMode === 'gitlab' ? gitlabToken : '',
+        repoMode === 'gitlab' ? gitBranch : ''
+      );
       setGitTest({
         ok: res.ok,
-        msg: res.ok ? 'Доступ к репозиторию GitLab подтверждён!' : res.error || 'Нет доступа',
+        msg: res.ok
+          ? res.message || 'Доступ к репозиторию подтверждён!'
+          : res.error || 'Нет доступа',
       });
     } catch (e) {
       setGitTest({ ok: false, msg: (e as Error).message });
@@ -252,36 +266,118 @@ export function ProjectsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="md:col-span-1">
-            <label className="block text-xs text-slate-400 mb-1">GitLab Repository URL</label>
-            <input
-              required
-              value={gitlabUrl}
-              onChange={(e) => setGitlabUrl(e.target.value)}
-              placeholder="https://gitlab.com/group/service.git"
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
-            />
+        <div className="space-y-3 p-3.5 rounded-lg bg-slate-950/60 border border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-300">Источник исходного кода</span>
+            <div className="inline-flex rounded-lg bg-slate-900 p-0.5 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setRepoMode('local');
+                  setGitTest(null);
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                  repoMode === 'local'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Локальная папка (без токена)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRepoMode('gitlab');
+                  setGitTest(null);
+                }}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition ${
+                  repoMode === 'gitlab'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                GitLab URL + Token
+              </button>
+            </div>
           </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">GitLab Access Token (read_repository)</label>
-            <input
-              type="password"
-              value={gitlabToken}
-              onChange={(e) => setGitlabToken(e.target.value)}
-              placeholder="glpat-..."
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Ветка</label>
-            <input
-              value={gitBranch}
-              onChange={(e) => setGitBranch(e.target.value)}
-              placeholder="main"
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
-            />
-          </div>
+
+          {repoMode === 'local' ? (
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Путь к локальной папке проекта (внутри Docker примонтировано в{' '}
+                  <code className="text-slate-300">{localRepos.root}</code>)
+                </label>
+                <input
+                  required
+                  value={gitlabUrl}
+                  onChange={(e) => setGitlabUrl(e.target.value)}
+                  placeholder={`${localRepos.root}/my-service`}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+              {localRepos.available && localRepos.repos.length > 0 && (
+                <div>
+                  <div className="text-[11px] text-slate-500 mb-1.5">
+                    Доступные папки в {localRepos.root} (нажмите для выбора):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {localRepos.repos.map((r) => (
+                      <button
+                        key={r.path}
+                        type="button"
+                        onClick={() => {
+                          setGitlabUrl(r.path);
+                          if (!name) setName(r.name);
+                          setGitTest(null);
+                        }}
+                        className={`px-2.5 py-1 rounded-md text-xs font-mono border transition ${
+                          gitlabUrl === r.path
+                            ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                            : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        {r.name}
+                        {r.has_git ? ' (git)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">GitLab Repository URL</label>
+                <input
+                  required
+                  value={gitlabUrl}
+                  onChange={(e) => setGitlabUrl(e.target.value)}
+                  placeholder="https://gitlab.com/group/service.git"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">GitLab Access Token (read_repository)</label>
+                <input
+                  type="password"
+                  value={gitlabToken}
+                  onChange={(e) => setGitlabToken(e.target.value)}
+                  placeholder="glpat-..."
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Ветка</label>
+                <input
+                  value={gitBranch}
+                  onChange={(e) => setGitBranch(e.target.value)}
+                  placeholder="main"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -344,7 +440,7 @@ export function ProjectsPage() {
             onClick={testGitLab}
             className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
           >
-            Проверить GitLab
+            {repoMode === 'local' ? 'Проверить папку' : 'Проверить GitLab'}
           </button>
           <button
             type="submit"

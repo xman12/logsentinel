@@ -140,10 +140,16 @@ export const api = {
   deleteProject: (id: string) =>
     request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
   testGitLab: (gitlab_repo_url: string, gitlab_token: string, git_branch: string) =>
-    request<{ ok: boolean; error?: string }>('/api/projects/test-gitlab', {
+    request<{ ok: boolean; message?: string; error?: string }>('/api/projects/test-gitlab', {
       method: 'POST',
       body: JSON.stringify({ gitlab_repo_url, gitlab_token, git_branch }),
     }),
+  listLocalRepos: () =>
+    request<{
+      root: string;
+      available: boolean;
+      repos: { name: string; path: string; has_git: boolean }[];
+    }>('/api/local-repos'),
   scanProject: (id: string) =>
     request<{ ok: boolean; run?: ScanRun; error?: string }>(`/api/projects/${id}/scan`, {
       method: 'POST',

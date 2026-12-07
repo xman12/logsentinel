@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -45,12 +46,56 @@ func (m *Manager) RepoPath(projectID string) string {
 	return filepath.Join(m.baseDir, projectID)
 }
 
-// Sync clones the GitLab repository if missing or fetches the latest commit on the target branch.
-// Auth is passed via ephemeral git -c http.extraHeader so the token is never written to .git/config.
+// IsLocalPath returns true when the configured repository reference points to a local directory on disk.
+func IsLocalPath(repoRef string) bool {
+	s := strings.TrimSpace(repoRef)
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(lower, "ssh://") || strings.HasPrefix(lower, "git@") {
+		return false
+	}
+	return strings.HasPrefix(s, "/") ||
+		strings.HasPrefix(s, "./") ||
+		strings.HasPrefix(s, "../") ||
+		strings.HasPrefix(s, "~/") ||
+		strings.HasPrefix(lower, "file://")
+}
+
+// ResolveLocalPath normalizes a local path reference (stripping file:// and expanding ~/).
+func ResolveLocalPath(repoRef string) string {
+	s := strings.TrimSpace(repoRef)
+	if strings.HasPrefix(strings.ToLower(s), "file://") {
+		s = s[len("file://"):]
+	}
+	if strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			s = filepath.Join(home, s[2:])
+		}
+	}
+	return filepath.Clean(s)
+}
+
+// Sync clones/fetches remote GitLab repos, or validates read-only access for local directories.
 func (m *Manager) Sync(ctx context.Context, projectID, repoURL, token, branch string) (string, error) {
 	if strings.TrimSpace(repoURL) == "" {
-		return "", errors.New("gitlab_repo_url is empty")
+		return "", errors.New("repository url or local path is empty")
 	}
+
+	if IsLocalPath(repoURL) {
+		dir := ResolveLocalPath(repoURL)
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", fmt.Errorf("local repo path not accessible (%s): %w", dir, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("local repo path is not a directory: %s", dir)
+		}
+		return dir, nil
+	}
+
 	if branch == "" {
 		branch = "main"
 	}
@@ -72,7 +117,6 @@ func (m *Manager) Sync(ctx context.Context, projectID, repoURL, token, branch st
 		args := append([]string{}, authArgs...)
 		args = append(args, "clone", "--depth", "50", "--branch", branch, "--single-branch", cleanURL, dir)
 		if _, err := runGit(ctx, "", token, args...); err != nil {
-			// Fallback: clone default branch if specified branch didn't exist or remote didn't allow single-branch
 			args2 := append([]string{}, authArgs...)
 			args2 = append(args2, "clone", "--depth", "50", cleanURL, dir)
 			if _, err2 := runGit(ctx, "", token, args2...); err2 != nil {
@@ -80,7 +124,6 @@ func (m *Manager) Sync(ctx context.Context, projectID, repoURL, token, branch st
 			}
 		}
 	} else {
-		// Ensure origin URL matches latest project config
 		_, _ = runGit(ctx, dir, token, "remote", "set-url", "origin", cleanURL)
 		fetchArgs := append([]string{}, authArgs...)
 		fetchArgs = append(fetchArgs, "fetch", "--depth", "50", "origin", branch)
@@ -92,26 +135,39 @@ func (m *Manager) Sync(ctx context.Context, projectID, repoURL, token, branch st
 		}
 	}
 
-	sha, err := runGit(ctx, dir, token, "rev-parse", "--short", "HEAD")
-	if err != nil {
-		return dir, nil
-	}
-	_ = sha
 	return dir, nil
 }
 
-// TestAccess verifies that GitLab repository is reachable with the provided token using git ls-remote.
-func (m *Manager) TestAccess(ctx context.Context, repoURL, token, branch string) error {
+// TestAccess verifies either a local folder or a remote GitLab repository.
+func (m *Manager) TestAccess(ctx context.Context, repoURL, token, branch string) (string, error) {
+	if IsLocalPath(repoURL) {
+		dir := ResolveLocalPath(repoURL)
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", fmt.Errorf("папка недоступна (%s): %w", dir, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("путь не является директорией: %s", dir)
+		}
+		if out, err := runGit(ctx, dir, "", "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+			br := strings.TrimSpace(out)
+			return fmt.Sprintf("Локальный git-репозиторий доступен (%s, ветка: %s)", dir, br), nil
+		}
+		return fmt.Sprintf("Локальная папка доступна (%s, без .git — поиск по файлам работает)", dir), nil
+	}
+
 	cleanURL := normalizeGitLabURL(repoURL)
 	args := append(gitAuthArgs(token), "ls-remote", "--heads", cleanURL)
 	if branch != "" {
 		args = append(args, branch)
 	}
-	_, err := runGit(ctx, "", token, args...)
-	return err
+	if _, err := runGit(ctx, "", token, args...); err != nil {
+		return "", err
+	}
+	return "Доступ к репозиторию GitLab подтверждён!", nil
 }
 
-// Handle gives read-only inspection tools scoped to a synced repository directory.
+// Handle gives read-only inspection tools scoped to a synced or local repository directory.
 type Handle struct {
 	Dir        string
 	RepoWebURL string
@@ -121,6 +177,27 @@ type Handle struct {
 func (m *Manager) OpenHandle(projectID, repoURL, branch string) *Handle {
 	if branch == "" {
 		branch = "main"
+	}
+	if IsLocalPath(repoURL) {
+		dir := ResolveLocalPath(repoURL)
+		webURL := ""
+		// Auto-detect GitLab web URL & current branch from local .git if available
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if remote, err := runGit(ctx, dir, "", "remote", "get-url", "origin"); err == nil {
+			webURL = toWebURL(strings.TrimSpace(remote))
+		}
+		if br, err := runGit(ctx, dir, "", "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+			trimmed := strings.TrimSpace(br)
+			if trimmed != "" && trimmed != "HEAD" {
+				branch = trimmed
+			}
+		}
+		return &Handle{
+			Dir:        dir,
+			RepoWebURL: webURL,
+			Branch:     branch,
+		}
 	}
 	return &Handle{
 		Dir:        m.RepoPath(projectID),
@@ -146,6 +223,11 @@ func (h *Handle) BuildGitLabFileURL(filePath string, startLine, endLine int) str
 	return u
 }
 
+func (h *Handle) hasGitDir() bool {
+	_, err := os.Stat(filepath.Join(h.Dir, ".git"))
+	return err == nil
+}
+
 func (h *Handle) SearchCode(ctx context.Context, query string, pathFilter string, maxResults int) (string, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -153,6 +235,9 @@ func (h *Handle) SearchCode(ctx context.Context, query string, pathFilter string
 	}
 	if maxResults <= 0 || maxResults > 60 {
 		maxResults = 30
+	}
+	if !h.hasGitDir() {
+		return h.fallbackSearchFiles(query, pathFilter, maxResults)
 	}
 
 	args := []string{"grep", "-n", "-I", "--max-count", "5", "-i", "-F", "--", query}
@@ -165,7 +250,9 @@ func (h *Handle) SearchCode(ctx context.Context, query string, pathFilter string
 
 	out, err := runGit(ctx, h.Dir, "", args...)
 	if err != nil {
-		// git grep exits with code 1 when no matches are found
+		if strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+			return h.fallbackSearchFiles(query, pathFilter, maxResults)
+		}
 		if strings.Contains(err.Error(), "exit status 1") {
 			return "No matches found.", nil
 		}
@@ -182,6 +269,9 @@ func (h *Handle) ListFiles(ctx context.Context, prefix string, maxFiles int) (st
 	if maxFiles <= 0 || maxFiles > 200 {
 		maxFiles = 100
 	}
+	if !h.hasGitDir() {
+		return h.fallbackListFiles(prefix, maxFiles)
+	}
 	args := []string{"ls-files"}
 	if prefix != "" {
 		safe, err := h.safeRelPath(prefix)
@@ -191,6 +281,9 @@ func (h *Handle) ListFiles(ctx context.Context, prefix string, maxFiles int) (st
 	}
 	out, err := runGit(ctx, h.Dir, "", args...)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+			return h.fallbackListFiles(prefix, maxFiles)
+		}
 		return "", err
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -201,6 +294,104 @@ func (h *Handle) ListFiles(ctx context.Context, prefix string, maxFiles int) (st
 		lines = append(lines[:maxFiles], fmt.Sprintf("... (%d more files truncated)", len(lines)-maxFiles))
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+var skipWalkDirs = map[string]bool{
+	".git":         true,
+	"node_modules": true,
+	"vendor":       true,
+	"dist":         true,
+	"build":        true,
+	"target":       true,
+	".venv":        true,
+	"__pycache__":  true,
+}
+
+func (h *Handle) fallbackSearchFiles(query, pathFilter string, maxResults int) (string, error) {
+	root := h.Dir
+	if pathFilter != "" {
+		if rel, err := h.safeRelPath(pathFilter); err == nil && rel != "." {
+			root = filepath.Join(h.Dir, rel)
+		}
+	}
+	lowerQ := strings.ToLower(query)
+	matches := make([]string, 0, maxResults)
+
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if skipWalkDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(matches) >= maxResults {
+			return fs.SkipAll
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > 1<<20 {
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+
+		rel, _ := filepath.Rel(h.Dir, p)
+		sc := bufio.NewScanner(f)
+		lineNo := 0
+		fileHits := 0
+		for sc.Scan() {
+			lineNo++
+			line := sc.Text()
+			if strings.Contains(strings.ToLower(line), lowerQ) {
+				matches = append(matches, fmt.Sprintf("%s:%d:%s", filepath.ToSlash(rel), lineNo, line))
+				fileHits++
+				if len(matches) >= maxResults || fileHits >= 5 {
+					break
+				}
+			}
+		}
+		return nil
+	})
+	if len(matches) == 0 {
+		return "No matches found.", nil
+	}
+	return strings.Join(matches, "\n"), nil
+}
+
+func (h *Handle) fallbackListFiles(prefix string, maxFiles int) (string, error) {
+	root := h.Dir
+	if prefix != "" {
+		if rel, err := h.safeRelPath(prefix); err == nil && rel != "." {
+			root = filepath.Join(h.Dir, rel)
+		}
+	}
+	files := make([]string, 0, maxFiles)
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if skipWalkDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(files) >= maxFiles {
+			return fs.SkipAll
+		}
+		rel, _ := filepath.Rel(h.Dir, p)
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	if len(files) == 0 {
+		return "No files found.", nil
+	}
+	return strings.Join(files, "\n"), nil
 }
 
 func (h *Handle) ReadFile(filePath string, startLine, endLine int) (string, error) {
@@ -264,6 +455,9 @@ func (h *Handle) GitLog(ctx context.Context, filePath string, limit int) (string
 	}
 	out, err := runGit(ctx, h.Dir, "", args...)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "not a git repository") {
+			return "Git history is not available (local directory has no .git).", nil
+		}
 		return "", err
 	}
 	if strings.TrimSpace(out) == "" {
@@ -318,20 +512,24 @@ func toWebURL(raw string) string {
 	u = strings.TrimRight(u, "/")
 	u = strings.TrimSuffix(u, ".git")
 	if strings.HasPrefix(u, "git@") {
-		// git@gitlab.com:group/project -> https://gitlab.com/group/project
 		trimmed := strings.TrimPrefix(u, "git@")
 		if idx := strings.Index(trimmed, ":"); idx > 0 {
 			u = "https://" + trimmed[:idx] + "/" + trimmed[idx+1:]
 		}
 	}
-	return u
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		return u
+	}
+	return ""
 }
 
 func runGit(ctx context.Context, dir, secretToMask string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", args...)
+	// Passing safe.directory=* prevents "dubious ownership" errors when host dirs are mounted into Docker
+	fullArgs := append([]string{"-c", "safe.directory=*"}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
 	if dir != "" {
 		cmd.Dir = dir
 	}

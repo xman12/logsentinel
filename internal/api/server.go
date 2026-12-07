@@ -80,6 +80,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/projects/{id}", s.handleUpdateProject)
 	s.mux.HandleFunc("DELETE /api/projects/{id}", s.handleDeleteProject)
 	s.mux.HandleFunc("POST /api/projects/test-gitlab", s.handleTestGitLab)
+	s.mux.HandleFunc("GET /api/local-repos", s.handleListLocalRepos)
 	s.mux.HandleFunc("POST /api/projects/{id}/scan", s.handleScanProject)
 	s.mux.HandleFunc("POST /api/projects/{id}/analyze-log", s.handleAnalyzeManualLog)
 	s.mux.HandleFunc("GET /api/scan-runs", s.handleListScanRuns)
