@@ -154,7 +154,16 @@ func (s *Scheduler) scanProjectLocked(ctx context.Context, projectID string) (mo
 
 	gClient := grafana.NewClientFromConnection(grafConn)
 	end := time.Now().UTC()
-	start := end.Add(-time.Duration(project.LookbackMinutes) * time.Minute)
+	maxLookbackStart := end.Add(-time.Duration(project.LookbackMinutes) * time.Minute)
+	start := maxLookbackStart
+	// Advance cursor from the previous successful scan (with 30s overlap for Loki ingestion lag)
+	// so we do not re-fetch and re-queue the exact same 15-minute window on every poll tick.
+	if project.LastScanAt != nil && project.LastScanStatus == "success" {
+		cursorStart := project.LastScanAt.UTC().Add(-30 * time.Second)
+		if cursorStart.After(maxLookbackStart) && cursorStart.Before(end) {
+			start = cursorStart
+		}
+	}
 
 	entries, err := gClient.QueryRange(ctx, project.LokiDatasourceUID, project.LogQLQuery, start, end, 300)
 	if err != nil {
@@ -251,12 +260,23 @@ func (s *Scheduler) scanProjectLocked(ctx context.Context, projectID string) (mo
 		}
 
 		// Cap new analyses per scan run so a sudden flood of unique errors doesn't spike LLM costs
-		const maxNewPerScan = 10
+		const maxNewPerScan = 3
 		if len(newGroups) > maxNewPerScan {
+			s.logger.Warn("capping new incident analyses for scan run",
+				"project", project.Name,
+				"total_new", len(newGroups),
+				"cap", maxNewPerScan,
+			)
 			newGroups = newGroups[:maxNewPerScan]
 		}
 
 		for _, g := range newGroups {
+			s.logger.Info("analyzing new unique error via LLM",
+				"project", project.Name,
+				"fingerprint", g.fingerprint,
+				"occurrences", g.count,
+				"normalized", fingerprint.Normalize(g.sample.Line),
+			)
 			ctxLogs, _ := gClient.FetchContextLogs(ctx, project.LokiDatasourceUID, g.sample, project.ContextWindowSec, project.ContextLines)
 
 			inc, err := s.store.CreateIncident(ctx, model.Incident{

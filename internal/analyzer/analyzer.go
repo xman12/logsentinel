@@ -15,7 +15,7 @@ import (
 	"logsentinel/internal/scrubber"
 )
 
-const maxAgentSteps = 8
+const maxAgentSteps = 5
 
 type Input struct {
 	Project        model.Project

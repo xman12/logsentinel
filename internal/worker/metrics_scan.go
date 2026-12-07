@@ -157,19 +157,24 @@ func (s *Scheduler) recordMetricAnomaly(
 	provider llm.Provider,
 	repoHandle *repo.Handle,
 ) string {
-	// Deduplicate anomalies per monitor + direction within a 2-hour window bucket
+	// Deduplicate anomalies per monitor + direction while an incident is still open/ignored.
+	// Only create a fresh analysis after the previous incident has been resolved.
 	now := time.Now().UTC()
-	bucket := now.Truncate(2 * time.Hour).Format("20060102T15")
-	fpRaw := fmt.Sprintf("metric|%s|%s|%s|%s", project.ID, mon.ID, snap.Direction, bucket)
+	fpRaw := fmt.Sprintf("metric|%s|%s|%s", project.ID, mon.ID, snap.Direction)
 	sum := sha256.Sum256([]byte(fpRaw))
 	fp := hex.EncodeToString(sum[:16])
 
 	existing, err := s.store.FindIncidentByFingerprint(ctx, project.ID, fp)
 	if err == nil {
-		_ = s.store.IncrementIncidentOccurrence(ctx, existing.ID, 1, now, snap.Reason)
-		return ""
-	}
-	if !errors.Is(err, storage.ErrNotFound) {
+		if existing.Status != model.IncidentStatusResolved {
+			_ = s.store.IncrementIncidentOccurrence(ctx, existing.ID, 1, now, snap.Reason)
+			return ""
+		}
+		// Previous incident was resolved — reuse slot with a new bucket fingerprint for the regression
+		bucket := now.Format("20060102T1504")
+		sum2 := sha256.Sum256([]byte(fpRaw + "|" + bucket))
+		fp = hex.EncodeToString(sum2[:16])
+	} else if !errors.Is(err, storage.ErrNotFound) {
 		s.logger.Warn("metric fingerprint lookup failed", "err", err)
 		return ""
 	}
