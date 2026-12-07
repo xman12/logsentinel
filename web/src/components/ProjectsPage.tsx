@@ -53,6 +53,7 @@ export function ProjectsPage() {
   const [selectedLabelValue, setSelectedLabelValue] = useState('');
   const [errorFilterPreset, setErrorFilterPreset] = useState<'regex' | 'json' | 'none'>('regex');
   const [loadingLabels, setLoadingLabels] = useState(false);
+  const [labelsErr, setLabelsErr] = useState('');
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewResult, setPreviewResult] = useState<{
     ok: boolean;
@@ -100,28 +101,35 @@ export function ProjectsPage() {
   }, [grafanaId, lokiUid]);
 
   // Auto-load Loki labels when Grafana + Loki UID are selected
-  useEffect(() => {
-    if (!grafanaId || !lokiUid) {
+  const fetchLokiLabels = (gId: string, lUid: string) => {
+    if (!gId || !lUid) {
       setLokiLabels([]);
       setSelectedLabel('');
       setLabelValues([]);
       setSelectedLabelValue('');
+      setLabelsErr('');
       return;
     }
     setLoadingLabels(true);
+    setLabelsErr('');
     api
-      .listLokiLabels(grafanaId, lokiUid)
+      .listLokiLabels(gId, lUid)
       .then((labels) => {
         setLokiLabels(labels);
         const preferred = ['app', 'service_name', 'service', 'container', 'compose_service', 'job', 'pod', 'namespace'];
         const best = preferred.find((p) => labels.includes(p)) || labels[0] || '';
         setSelectedLabel(best);
       })
-      .catch(() => {
+      .catch((err) => {
         setLokiLabels([]);
         setSelectedLabel('');
+        setLabelsErr((err as Error).message);
       })
       .finally(() => setLoadingLabels(false));
+  };
+
+  useEffect(() => {
+    fetchLokiLabels(grafanaId, lokiUid);
   }, [grafanaId, lokiUid]);
 
   // Load values whenever selected label changes
@@ -341,7 +349,7 @@ export function ProjectsPage() {
             )}
           </div>
 
-          {lokiLabels.length > 0 && (
+          {lokiLabels.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">1. Лейбл из вашего Loki</label>
@@ -396,6 +404,25 @@ export function ProjectsPage() {
                   <option value="none">Без фильтра (показать все логи)</option>
                 </select>
               </div>
+            </div>
+          ) : labelsErr ? (
+            <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
+              <span>Не удалось загрузить лейблы из Loki: {labelsErr}</span>
+              <button
+                type="button"
+                onClick={() => fetchLokiLabels(grafanaId, lokiUid)}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0"
+              >
+                Повторить
+              </button>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500">
+              {!grafanaId || !lokiUid
+                ? 'Выберите подключение к Grafana и Loki datasource выше — здесь автоматически появятся выпадающие списки лейблов и имён сервисов из вашего Loki.'
+                : loadingLabels
+                  ? 'Загружаем список сервисов из Loki...'
+                  : 'Лейблы за последние 24 часа не найдены — вы можете ввести LogQL вручную ниже.'}
             </div>
           )}
 

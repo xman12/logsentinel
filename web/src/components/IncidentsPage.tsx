@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { api } from '../api';
 import type { Incident, IncidentStats, Project } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
 import { IncidentDetailModal } from './IncidentDetailModal';
+
+const AUTO_REFRESH_STORAGE_KEY = 'logsentinel.incidents.autoRefreshSec';
 
 export function IncidentsPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
@@ -11,6 +13,14 @@ export function IncidentsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Incident | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [autoRefreshSec, setAutoRefreshSec] = useState<number>(() => {
+    const saved = Number(localStorage.getItem(AUTO_REFRESH_STORAGE_KEY));
+    if ([0, 5, 10, 30, 60].includes(saved) && localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) !== null) {
+      return saved;
+    }
+    return 10;
+  });
 
   const [projectId, setProjectId] = useState('');
   const [status, setStatus] = useState('');
@@ -18,31 +28,70 @@ export function IncidentsPage() {
   const [needsAction, setNeedsAction] = useState('');
   const [search, setSearch] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [incList, st, projs] = await Promise.all([
-        api.listIncidents({
-          project_id: projectId,
-          status,
-          severity,
-          needs_action: needsAction,
-          search,
-        }),
-        api.getIncidentStats(projectId),
-        api.listProjects(),
-      ]);
-      setIncidents(incList);
-      setStats(st);
-      setProjects(projs);
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId, status, severity, needsAction, search]);
+  const inFlightRef = useRef(false);
+
+  const load = useCallback(
+    async (silent = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!silent) setLoading(true);
+      try {
+        const [incList, st, projs] = await Promise.all([
+          api.listIncidents({
+            project_id: projectId,
+            status,
+            severity,
+            needs_action: needsAction,
+            search,
+          }),
+          api.getIncidentStats(projectId),
+          api.listProjects(),
+        ]);
+        setIncidents(incList);
+        setStats(st);
+        setProjects(projs);
+        setLastUpdated(new Date());
+        // Keep open detail modal in sync (e.g. while an incident transitions from analyzing -> open)
+        setSelected((prev) => {
+          if (!prev) return null;
+          const fresh = incList.find((x) => x.id === prev.id);
+          return fresh || prev;
+        });
+      } catch {
+        // Ignore transient poll errors during silent auto-refresh
+      } finally {
+        inFlightRef.current = false;
+        if (!silent) setLoading(false);
+      }
+    },
+    [projectId, status, severity, needsAction, search]
+  );
 
   useEffect(() => {
-    load();
+    load(false);
   }, [load]);
+
+  useEffect(() => {
+    localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, String(autoRefreshSec));
+    if (autoRefreshSec <= 0) return;
+
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        load(true);
+      }
+    }, autoRefreshSec * 1000);
+
+    const onVisibility = () => {
+      if (!document.hidden) {
+        load(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [autoRefreshSec, load]);
 
   return (
     <div className="space-y-6">
@@ -53,12 +102,53 @@ export function IncidentsPage() {
             Автоматическая дедупликация ошибок из Grafana Loki и AI-анализ по коду из GitLab
           </p>
         </div>
-        <button
-          onClick={load}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Обновить
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {lastUpdated && (
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              Обновлено в{' '}
+              {lastUpdated.toLocaleTimeString('ru-RU', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })}
+            </span>
+          )}
+          <div className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                autoRefreshSec > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+              }`}
+            />
+            <span className="text-slate-400">Авто:</span>
+            <select
+              value={autoRefreshSec}
+              onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
+              className="bg-transparent text-slate-200 font-medium focus:outline-none cursor-pointer"
+            >
+              <option value={0} className="bg-slate-900">
+                Выкл
+              </option>
+              <option value={5} className="bg-slate-900">
+                5 сек
+              </option>
+              <option value={10} className="bg-slate-900">
+                10 сек
+              </option>
+              <option value={30} className="bg-slate-900">
+                30 сек
+              </option>
+              <option value={60} className="bg-slate-900">
+                60 сек
+              </option>
+            </select>
+          </div>
+          <button
+            onClick={() => load(false)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Обновить
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
