@@ -181,3 +181,55 @@ func TestDeleteAndClearIncidents(t *testing.T) {
 		t.Fatalf("DeleteAllIncidents: n=%d err=%v", n, err)
 	}
 }
+
+func TestLLMUsageStatsHandlesTimestamps(t *testing.T) {
+	dir := t.TempDir()
+	box, err := crypto.NewBox("unit-test-secret", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filepath.Join(dir, "test.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	if _, err := store.RecordLLMUsage(ctx, model.LLMUsageEvent{
+		ProjectID: "p1", Model: "qwen", Purpose: "analyze",
+		PromptTokens: 100, CompletionTokens: 40, TotalTokens: 140, Calls: 2,
+		CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy-style timestamp that used to make strftime() return NULL.
+	if _, err := store.db.ExecContext(ctx, `
+		INSERT INTO llm_usage_events (
+			id, created_at, project_id, incident_id, llm_profile_id, model, provider_type,
+			is_local, purpose, prompt_tokens, completion_tokens, total_tokens, calls, estimated
+		) VALUES (?, ?, ?, '', '', ?, '', 0, ?, ?, ?, ?, ?, 0)`,
+		"legacy-1", now.Format(time.RFC3339), "p1", "gpt-4o-mini", "manual", 10, 5, 15, 1,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := store.GetLLMUsageStats(ctx, model.LLMUsageFilter{
+		From: now.Add(-24 * time.Hour),
+		To:   now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("GetLLMUsageStats: %v", err)
+	}
+	if stats.Events < 2 || stats.TotalTokens < 155 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	if len(stats.ByDay) == 0 {
+		t.Fatalf("expected by_day buckets, got none: %+v", stats)
+	}
+	for _, d := range stats.ByDay {
+		if d.Key == "" {
+			t.Fatalf("empty day key: %+v", d)
+		}
+	}
+}
