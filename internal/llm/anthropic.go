@@ -73,7 +73,11 @@ type anthropicReq struct {
 type anthropicResp struct {
 	Model   string           `json:"model"`
 	Content []anthropicBlock `json:"content"`
-	Error   *struct {
+	Usage   *struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage,omitempty"`
+	Error *struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -212,11 +216,19 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 	if outModel == "" {
 		outModel = p.model
 	}
-	return ChatResponse{
+	out := ChatResponse{
 		Content:   strings.Join(textParts, "\n"),
 		ToolCalls: calls,
 		Model:     outModel,
-	}, nil
+	}
+	if parsed.Usage != nil {
+		out.Usage = Usage{
+			PromptTokens:     parsed.Usage.InputTokens,
+			CompletionTokens: parsed.Usage.OutputTokens,
+			TotalTokens:      parsed.Usage.InputTokens + parsed.Usage.OutputTokens,
+		}
+	}
+	return out, nil
 }
 
 func (p *AnthropicProvider) Test(ctx context.Context) (string, error) {

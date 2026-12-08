@@ -41,10 +41,31 @@ type ChatRequest struct {
 	MaxTokens   int
 }
 
+type Usage struct {
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	Estimated        bool `json:"estimated,omitempty"`
+}
+
+func (u Usage) Add(other Usage) Usage {
+	out := Usage{
+		PromptTokens:     u.PromptTokens + other.PromptTokens,
+		CompletionTokens: u.CompletionTokens + other.CompletionTokens,
+		TotalTokens:      u.TotalTokens + other.TotalTokens,
+		Estimated:        u.Estimated || other.Estimated,
+	}
+	if out.TotalTokens == 0 {
+		out.TotalTokens = out.PromptTokens + out.CompletionTokens
+	}
+	return out
+}
+
 type ChatResponse struct {
 	Content   string
 	ToolCalls []ToolCall
 	Model     string
+	Usage     Usage
 }
 
 type Provider interface {

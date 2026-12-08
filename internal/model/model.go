@@ -240,6 +240,11 @@ type Incident struct {
 	AnalyzedAt         *time.Time         `json:"analyzed_at,omitempty"`
 	AnalysisError      string             `json:"analysis_error,omitempty"`
 	LLMModelUsed       string             `json:"llm_model_used,omitempty"`
+	LLMPromptTokens    int                `json:"llm_prompt_tokens,omitempty"`
+	LLMCompletionTokens int               `json:"llm_completion_tokens,omitempty"`
+	LLMTotalTokens     int                `json:"llm_total_tokens,omitempty"`
+	LLMCalls           int                `json:"llm_calls,omitempty"`
+	LLMTokensEstimated bool               `json:"llm_tokens_estimated,omitempty"`
 	CreatedAt          time.Time          `json:"created_at"`
 	UpdatedAt          time.Time          `json:"updated_at"`
 }
@@ -293,4 +298,57 @@ type ScanRun struct {
 	UniqueErrors int        `json:"unique_errors"`
 	NewIncidents int        `json:"new_incidents"`
 	ErrorMessage string     `json:"error_message,omitempty"`
+}
+
+type LLMUsageEvent struct {
+	ID               string    `json:"id"`
+	CreatedAt        time.Time `json:"created_at"`
+	ProjectID        string    `json:"project_id,omitempty"`
+	ProjectName      string    `json:"project_name,omitempty"`
+	IncidentID       string    `json:"incident_id,omitempty"`
+	LLMProfileID     string    `json:"llm_profile_id,omitempty"`
+	LLMProfileName   string    `json:"llm_profile_name,omitempty"`
+	Model            string    `json:"model"`
+	ProviderType     string    `json:"provider_type,omitempty"`
+	IsLocal          bool      `json:"is_local"`
+	Purpose          string    `json:"purpose"`
+	PromptTokens     int       `json:"prompt_tokens"`
+	CompletionTokens int       `json:"completion_tokens"`
+	TotalTokens      int       `json:"total_tokens"`
+	Calls            int       `json:"calls"`
+	Estimated        bool      `json:"estimated"`
+}
+
+type LLMUsageFilter struct {
+	ProjectID string
+	From      time.Time
+	To        time.Time
+	Limit     int
+}
+
+type LLMUsageBucket struct {
+	Key              string `json:"key"`
+	Label            string `json:"label,omitempty"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	TotalTokens      int64  `json:"total_tokens"`
+	Calls            int64  `json:"calls"`
+	Events           int64  `json:"events"`
+	EstimatedEvents  int64  `json:"estimated_events"`
+}
+
+type LLMUsageStats struct {
+	From             time.Time        `json:"from"`
+	To               time.Time        `json:"to"`
+	PromptTokens     int64            `json:"prompt_tokens"`
+	CompletionTokens int64            `json:"completion_tokens"`
+	TotalTokens      int64            `json:"total_tokens"`
+	Calls            int64            `json:"calls"`
+	Events           int64            `json:"events"`
+	EstimatedEvents  int64            `json:"estimated_events"`
+	ByDay            []LLMUsageBucket `json:"by_day"`
+	ByProject        []LLMUsageBucket `json:"by_project"`
+	ByModel          []LLMUsageBucket `json:"by_model"`
+	ByPurpose        []LLMUsageBucket `json:"by_purpose"`
+	Recent           []LLMUsageEvent  `json:"recent"`
 }

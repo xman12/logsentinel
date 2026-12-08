@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { Activity, BarChart3, FlaskConical, FolderGit2, Plug, ShieldAlert } from 'lucide-react';
+import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, ShieldAlert } from 'lucide-react';
 import { IncidentsPage } from './components/IncidentsPage';
 import { MetricsPage } from './components/MetricsPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { ConnectionsPage } from './components/ConnectionsPage';
 import { PlaygroundPage } from './components/PlaygroundPage';
+import { UsagePage } from './components/UsagePage';
 
-type Tab = 'incidents' | 'metrics' | 'projects' | 'connections' | 'playground';
+type Tab = 'incidents' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
@@ -17,6 +18,7 @@ export function App() {
     { id: 'projects', label: 'Проекты', icon: <FolderGit2 className="w-4 h-4" /> },
     { id: 'connections', label: 'Подключения', icon: <Plug className="w-4 h-4" /> },
     { id: 'playground', label: 'Тест анализа', icon: <FlaskConical className="w-4 h-4" /> },
+    { id: 'usage', label: 'Расход', icon: <Coins className="w-4 h-4" /> },
   ];
 
   return (
@@ -65,6 +67,7 @@ export function App() {
         {tab === 'projects' && <ProjectsPage />}
         {tab === 'connections' && <ConnectionsPage />}
         {tab === 'playground' && <PlaygroundPage />}
+        {tab === 'usage' && <UsagePage />}
       </main>
     </div>
   );

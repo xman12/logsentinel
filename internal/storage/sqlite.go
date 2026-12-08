@@ -167,10 +167,39 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE grafana_connections ADD COLUMN password_enc TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE incidents ADD COLUMN source_type TEXT NOT NULL DEFAULT 'log'`,
 		`ALTER TABLE incidents ADD COLUMN metric_data_json TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN llm_prompt_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN llm_completion_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN llm_total_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN llm_calls INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN llm_tokens_estimated INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
 		}
+	}
+
+	usageSchema := `
+CREATE TABLE IF NOT EXISTS llm_usage_events (
+	id TEXT PRIMARY KEY,
+	created_at DATETIME NOT NULL,
+	project_id TEXT NOT NULL DEFAULT '',
+	incident_id TEXT NOT NULL DEFAULT '',
+	llm_profile_id TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	provider_type TEXT NOT NULL DEFAULT '',
+	is_local INTEGER NOT NULL DEFAULT 0,
+	purpose TEXT NOT NULL DEFAULT '',
+	prompt_tokens INTEGER NOT NULL DEFAULT 0,
+	completion_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL DEFAULT 0,
+	calls INTEGER NOT NULL DEFAULT 0,
+	estimated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_created ON llm_usage_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_project ON llm_usage_events(project_id, created_at DESC);
+`
+	if _, err := s.db.Exec(usageSchema); err != nil {
+		return err
 	}
 
 	monitorsSchema := `
@@ -703,7 +732,10 @@ const incidentSelectCols = `
 		       i.severity, i.category, i.summary, i.root_cause, i.recommended_actions_json,
 		       i.evidence_json, i.agent_steps_json, i.confidence, i.raw_log, i.context_logs_json,
 		       COALESCE(i.metric_data_json, ''), i.labels_json, i.occurrences, i.first_seen_at, i.last_seen_at, i.analyzed_at,
-		       i.analysis_error, i.llm_model_used, i.created_at, i.updated_at
+		       i.analysis_error, i.llm_model_used,
+		       COALESCE(i.llm_prompt_tokens, 0), COALESCE(i.llm_completion_tokens, 0), COALESCE(i.llm_total_tokens, 0),
+		       COALESCE(i.llm_calls, 0), COALESCE(i.llm_tokens_estimated, 0),
+		       i.created_at, i.updated_at
 		FROM incidents i
 		LEFT JOIN projects p ON p.id = i.project_id`
 
@@ -761,13 +793,16 @@ func (s *Store) CreateIncident(ctx context.Context, inc model.Incident) (model.I
 			summary, root_cause, recommended_actions_json, evidence_json, agent_steps_json,
 			confidence, raw_log, context_logs_json, metric_data_json, labels_json, occurrences,
 			first_seen_at, last_seen_at, analyzed_at, analysis_error, llm_model_used,
+			llm_prompt_tokens, llm_completion_tokens, llm_total_tokens, llm_calls, llm_tokens_estimated,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		inc.ID, inc.ProjectID, string(inc.SourceType), inc.Fingerprint, string(inc.Status), boolToInt(inc.NeedsAction),
 		string(inc.Severity), inc.Category, inc.Summary, inc.RootCause,
 		actionsJSON, evidenceJSON, stepsJSON, inc.Confidence, inc.RawLog,
 		ctxLogsJSON, metricJSON, labelsJSON, inc.Occurrences, inc.FirstSeenAt.UTC(), inc.LastSeenAt.UTC(),
-		inc.AnalyzedAt, inc.AnalysisError, inc.LLMModelUsed, inc.CreatedAt, inc.UpdatedAt,
+		inc.AnalyzedAt, inc.AnalysisError, inc.LLMModelUsed,
+		inc.LLMPromptTokens, inc.LLMCompletionTokens, inc.LLMTotalTokens, inc.LLMCalls, boolToInt(inc.LLMTokensEstimated),
+		inc.CreatedAt, inc.UpdatedAt,
 	)
 	return inc, err
 }
@@ -781,11 +816,15 @@ func (s *Store) UpdateIncidentAnalysis(ctx context.Context, inc model.Incident) 
 		UPDATE incidents SET
 			status=?, needs_action=?, severity=?, category=?, summary=?, root_cause=?,
 			recommended_actions_json=?, evidence_json=?, agent_steps_json=?, confidence=?,
-			analyzed_at=?, analysis_error=?, llm_model_used=?, updated_at=?
+			analyzed_at=?, analysis_error=?, llm_model_used=?,
+			llm_prompt_tokens=?, llm_completion_tokens=?, llm_total_tokens=?, llm_calls=?, llm_tokens_estimated=?,
+			updated_at=?
 		WHERE id=?`,
 		string(inc.Status), boolToInt(inc.NeedsAction), string(inc.Severity), inc.Category,
 		inc.Summary, inc.RootCause, actionsJSON, evidenceJSON, stepsJSON, inc.Confidence,
-		inc.AnalyzedAt, inc.AnalysisError, inc.LLMModelUsed, now, inc.ID,
+		inc.AnalyzedAt, inc.AnalysisError, inc.LLMModelUsed,
+		inc.LLMPromptTokens, inc.LLMCompletionTokens, inc.LLMTotalTokens, inc.LLMCalls, boolToInt(inc.LLMTokensEstimated),
+		now, inc.ID,
 	)
 	return err
 }
@@ -1021,7 +1060,7 @@ func (s *Store) GetIncidentStats(ctx context.Context, projectID string) (model.I
 func scanIncident(row scanner) (model.Incident, error) {
 	var inc model.Incident
 	var sourceType, status, severity string
-	var needsAction int
+	var needsAction, tokensEstimated int
 	var actionsJSON, evidenceJSON, stepsJSON, ctxLogsJSON, metricJSON, labelsJSON string
 	var analyzedAt sql.NullTime
 
@@ -1030,7 +1069,9 @@ func scanIncident(row scanner) (model.Incident, error) {
 		&severity, &inc.Category, &inc.Summary, &inc.RootCause, &actionsJSON,
 		&evidenceJSON, &stepsJSON, &inc.Confidence, &inc.RawLog, &ctxLogsJSON,
 		&metricJSON, &labelsJSON, &inc.Occurrences, &inc.FirstSeenAt, &inc.LastSeenAt, &analyzedAt,
-		&inc.AnalysisError, &inc.LLMModelUsed, &inc.CreatedAt, &inc.UpdatedAt,
+		&inc.AnalysisError, &inc.LLMModelUsed,
+		&inc.LLMPromptTokens, &inc.LLMCompletionTokens, &inc.LLMTotalTokens, &inc.LLMCalls, &tokensEstimated,
+		&inc.CreatedAt, &inc.UpdatedAt,
 	)
 	if err != nil {
 		return model.Incident{}, err
@@ -1042,6 +1083,7 @@ func scanIncident(row scanner) (model.Incident, error) {
 	inc.Status = model.IncidentStatus(status)
 	inc.Severity = model.IncidentSeverity(severity)
 	inc.NeedsAction = needsAction != 0
+	inc.LLMTokensEstimated = tokensEstimated != 0
 	if analyzedAt.Valid {
 		t := analyzedAt.Time
 		inc.AnalyzedAt = &t

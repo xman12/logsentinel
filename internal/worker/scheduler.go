@@ -297,7 +297,7 @@ func (s *Scheduler) scanProjectLocked(ctx context.Context, projectID string) (mo
 			}
 			run.NewIncidents++
 
-			s.runIncidentAnalysis(ctx, project, llmProfile, prov, rh, inc)
+			s.runIncidentAnalysis(ctx, project, llmProfile, prov, rh, inc, "analyze")
 		}
 	}
 
@@ -339,7 +339,7 @@ func (s *Scheduler) ReanalyzeIncident(ctx context.Context, incidentID string) (m
 	}
 
 	_ = s.store.UpdateIncidentStatus(ctx, inc.ID, model.IncidentStatusAnalyzing)
-	s.runIncidentAnalysis(ctx, project, llmProfile, provider, repoHandle, inc)
+	s.runIncidentAnalysis(ctx, project, llmProfile, provider, repoHandle, inc, "reanalyze")
 	return s.store.GetIncident(ctx, inc.ID)
 }
 
@@ -357,6 +357,7 @@ func (s *Scheduler) AnalyzeManualLog(ctx context.Context, projectID, rawLog stri
 	if err != nil {
 		return model.Incident{}, err
 	}
+	tracker := llm.Track(provider)
 
 	var repoHandle *repo.Handle
 	if project.GitLabRepoURL != "" {
@@ -367,53 +368,68 @@ func (s *Scheduler) AnalyzeManualLog(ctx context.Context, projectID, rawLog stri
 		}
 	}
 
-	verdict, err := analyzer.Analyze(ctx, provider, analyzer.Input{
+	verdict, err := analyzer.Analyze(ctx, tracker, analyzer.Input{
 		Project:    project,
 		Profile:    llmProfile,
 		RawLog:     rawLog,
 		Labels:     labels,
 		RepoHandle: repoHandle,
 	})
+	usage, calls := tracker.Snapshot()
 	if err != nil {
+		s.recordLLMUsage(ctx, project, llmProfile, "", "manual", usage, calls)
 		return model.Incident{}, err
 	}
 
 	now := time.Now().UTC()
 	inc := model.Incident{
-		ProjectID:          project.ID,
-		ProjectName:        project.Name,
-		Fingerprint:        fingerprint.Compute(project.ID, rawLog),
-		Status:             model.IncidentStatusOpen,
-		NeedsAction:        verdict.NeedsAction,
-		Severity:           verdict.Severity,
-		Category:           verdict.Category,
-		Summary:            verdict.Summary,
-		RootCause:          verdict.RootCause,
-		RecommendedActions: verdict.RecommendedActions,
-		Evidence:           verdict.Evidence,
-		AgentSteps:         verdict.AgentSteps,
-		Confidence:         verdict.Confidence,
-		RawLog:             rawLog,
-		Labels:             labels,
-		Occurrences:        1,
-		FirstSeenAt:        now,
-		LastSeenAt:         now,
-		AnalyzedAt:         &now,
-		LLMModelUsed:       verdict.ModelUsed,
+		ProjectID:           project.ID,
+		ProjectName:         project.Name,
+		Fingerprint:         fingerprint.Compute(project.ID, rawLog),
+		Status:              model.IncidentStatusOpen,
+		NeedsAction:         verdict.NeedsAction,
+		Severity:            verdict.Severity,
+		Category:            verdict.Category,
+		Summary:             verdict.Summary,
+		RootCause:           verdict.RootCause,
+		RecommendedActions:  verdict.RecommendedActions,
+		Evidence:            verdict.Evidence,
+		AgentSteps:          verdict.AgentSteps,
+		Confidence:          verdict.Confidence,
+		RawLog:              rawLog,
+		Labels:              labels,
+		Occurrences:         1,
+		FirstSeenAt:         now,
+		LastSeenAt:          now,
+		AnalyzedAt:          &now,
+		LLMModelUsed:        verdict.ModelUsed,
+		LLMPromptTokens:     usage.PromptTokens,
+		LLMCompletionTokens: usage.CompletionTokens,
+		LLMTotalTokens:      usage.TotalTokens,
+		LLMCalls:            calls,
+		LLMTokensEstimated:  usage.Estimated,
 	}
 	if !verdict.NeedsAction && verdict.Severity == model.SeverityIgnore {
 		inc.Status = model.IncidentStatusIgnored
 	}
 
 	if saveIncident {
-		existing, err := s.store.FindIncidentByFingerprint(ctx, project.ID, inc.Fingerprint)
-		if err == nil {
+		existing, findErr := s.store.FindIncidentByFingerprint(ctx, project.ID, inc.Fingerprint)
+		if findErr == nil {
 			inc.ID = existing.ID
 			_ = s.store.UpdateIncidentAnalysis(ctx, inc)
+			s.recordLLMUsage(ctx, project, llmProfile, inc.ID, "manual", usage, calls)
 			return s.store.GetIncident(ctx, existing.ID)
 		}
-		return s.store.CreateIncident(ctx, inc)
+		created, createErr := s.store.CreateIncident(ctx, inc)
+		if createErr == nil {
+			s.recordLLMUsage(ctx, project, llmProfile, created.ID, "manual", usage, calls)
+		} else {
+			s.recordLLMUsage(ctx, project, llmProfile, "", "manual", usage, calls)
+		}
+		return created, createErr
 	}
+	s.recordLLMUsage(ctx, project, llmProfile, "", "manual", usage, calls)
 	return inc, nil
 }
 
@@ -424,8 +440,13 @@ func (s *Scheduler) runIncidentAnalysis(
 	provider llm.Provider,
 	repoHandle *repo.Handle,
 	inc model.Incident,
+	purpose string,
 ) {
-	verdict, err := analyzer.Analyze(ctx, provider, analyzer.Input{
+	if purpose == "" {
+		purpose = "analyze"
+	}
+	tracker := llm.Track(provider)
+	verdict, err := analyzer.Analyze(ctx, tracker, analyzer.Input{
 		Project:        project,
 		Profile:        profile,
 		RawLog:         inc.RawLog,
@@ -434,12 +455,19 @@ func (s *Scheduler) runIncidentAnalysis(
 		MetricSnapshot: inc.MetricData,
 		RepoHandle:     repoHandle,
 	})
+	usage, calls := tracker.Snapshot()
 	now := time.Now().UTC()
 	if err != nil {
 		inc.Status = model.IncidentStatusError
 		inc.AnalysisError = err.Error()
 		inc.AnalyzedAt = &now
+		inc.LLMPromptTokens = usage.PromptTokens
+		inc.LLMCompletionTokens = usage.CompletionTokens
+		inc.LLMTotalTokens = usage.TotalTokens
+		inc.LLMCalls = calls
+		inc.LLMTokensEstimated = usage.Estimated
 		_ = s.store.UpdateIncidentAnalysis(ctx, inc)
+		s.recordLLMUsage(ctx, project, profile, inc.ID, purpose, usage, calls)
 		s.logger.Error("incident analysis failed", "incident_id", inc.ID, "err", err)
 		return
 	}
@@ -460,13 +488,66 @@ func (s *Scheduler) runIncidentAnalysis(
 	inc.AnalyzedAt = &now
 	inc.AnalysisError = ""
 	inc.LLMModelUsed = verdict.ModelUsed
+	inc.LLMPromptTokens = usage.PromptTokens
+	inc.LLMCompletionTokens = usage.CompletionTokens
+	inc.LLMTotalTokens = usage.TotalTokens
+	inc.LLMCalls = calls
+	inc.LLMTokensEstimated = usage.Estimated
 
 	if err := s.store.UpdateIncidentAnalysis(ctx, inc); err != nil {
 		s.logger.Error("save incident verdict failed", "incident_id", inc.ID, "err", err)
+		s.recordLLMUsage(ctx, project, profile, inc.ID, purpose, usage, calls)
 		return
 	}
+	s.recordLLMUsage(ctx, project, profile, inc.ID, purpose, usage, calls)
 	if s.notifier != nil {
 		_ = s.notifier.NotifyIncident(ctx, project, inc)
+	}
+}
+
+func (s *Scheduler) recordLLMUsage(
+	ctx context.Context,
+	project model.Project,
+	profile model.LLMProfile,
+	incidentID, purpose string,
+	usage llm.Usage,
+	calls int,
+) {
+	if calls <= 0 && usage.TotalTokens == 0 && usage.PromptTokens == 0 && usage.CompletionTokens == 0 {
+		return
+	}
+	modelName := profile.Model
+	if modelName == "" {
+		modelName = "unknown"
+	}
+	_, err := s.store.RecordLLMUsage(ctx, model.LLMUsageEvent{
+		ProjectID:        project.ID,
+		IncidentID:       incidentID,
+		LLMProfileID:     profile.ID,
+		Model:            modelName,
+		ProviderType:     string(profile.ProviderType),
+		IsLocal:          profile.IsLocal,
+		Purpose:          purpose,
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		TotalTokens:      usage.TotalTokens,
+		Calls:            calls,
+		Estimated:        usage.Estimated,
+	})
+	if err != nil {
+		s.logger.Warn("record llm usage failed", "err", err, "project_id", project.ID, "purpose", purpose)
+	} else {
+		s.logger.Info("llm usage recorded",
+			"project_id", project.ID,
+			"incident_id", incidentID,
+			"purpose", purpose,
+			"model", modelName,
+			"calls", calls,
+			"prompt_tokens", usage.PromptTokens,
+			"completion_tokens", usage.CompletionTokens,
+			"total_tokens", usage.TotalTokens,
+			"estimated", usage.Estimated,
+		)
 	}
 }
 

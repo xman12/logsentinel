@@ -203,6 +203,11 @@ export interface Incident {
   analyzed_at?: string;
   analysis_error?: string;
   llm_model_used?: string;
+  llm_prompt_tokens?: number;
+  llm_completion_tokens?: number;
+  llm_total_tokens?: number;
+  llm_calls?: number;
+  llm_tokens_estimated?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -228,4 +233,50 @@ export interface ScanRun {
   unique_errors: number;
   new_incidents: number;
   error_message?: string;
+}
+
+export interface LLMUsageBucket {
+  key: string;
+  label?: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  calls: number;
+  events: number;
+  estimated_events: number;
+}
+
+export interface LLMUsageEvent {
+  id: string;
+  created_at: string;
+  project_id?: string;
+  project_name?: string;
+  incident_id?: string;
+  llm_profile_id?: string;
+  llm_profile_name?: string;
+  model: string;
+  provider_type?: string;
+  is_local: boolean;
+  purpose: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  calls: number;
+  estimated: boolean;
+}
+
+export interface LLMUsageStats {
+  from: string;
+  to: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  calls: number;
+  events: number;
+  estimated_events: number;
+  by_day: LLMUsageBucket[];
+  by_project: LLMUsageBucket[];
+  by_model: LLMUsageBucket[];
+  by_purpose: LLMUsageBucket[];
+  recent: LLMUsageEvent[];
 }

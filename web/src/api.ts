@@ -5,6 +5,7 @@ import type {
   IncidentStats,
   IncidentStatus,
   LLMProfile,
+  LLMUsageStats,
   LogEntry,
   LokiDatasource,
   MetricCheckResult,
@@ -225,4 +226,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  getUsageStats: (params?: { project_id?: string; days?: number; from?: string; to?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.project_id) sp.set('project_id', params.project_id);
+    if (params?.days) sp.set('days', String(params.days));
+    if (params?.from) sp.set('from', params.from);
+    if (params?.to) sp.set('to', params.to);
+    const qs = sp.toString();
+    return request<LLMUsageStats>(`/api/usage/stats${qs ? `?${qs}` : ''}`);
+  },
 };

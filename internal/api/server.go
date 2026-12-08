@@ -97,6 +97,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.handleReanalyzeIncident)
 	s.mux.HandleFunc("DELETE /api/incidents/{id}", s.handleDeleteIncident)
 
+	// LLM usage / token spend
+	s.mux.HandleFunc("GET /api/usage/stats", s.handleLLMUsageStats)
+
 	// Embedded SPA frontend
 	if s.webFS != nil {
 		s.mux.Handle("/", s.spaHandler())

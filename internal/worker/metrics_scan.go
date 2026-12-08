@@ -207,6 +207,6 @@ func (s *Scheduler) recordMetricAnomaly(
 		return ""
 	}
 
-	s.runIncidentAnalysis(ctx, project, llmProfile, provider, repoHandle, inc)
+	s.runIncidentAnalysis(ctx, project, llmProfile, provider, repoHandle, inc, "metric_analyze")
 	return inc.ID
 }

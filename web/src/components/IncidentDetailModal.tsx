@@ -127,6 +127,14 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
                   Уверенность модели: {Math.round((incident.confidence || 0) * 100)}%
                   {incident.llm_model_used && ` • Модель: ${incident.llm_model_used}`}
                   {incident.analyzed_at && ` • Проанализировано: ${formatTime(incident.analyzed_at)}`}
+                  {(incident.llm_total_tokens || 0) > 0 && (
+                    <>
+                      {' '}
+                      • Токены: {incident.llm_total_tokens?.toLocaleString('ru-RU')}
+                      {incident.llm_calls ? ` / ${incident.llm_calls} вызов.` : ''}
+                      {incident.llm_tokens_estimated ? ' (оценка)' : ''}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
