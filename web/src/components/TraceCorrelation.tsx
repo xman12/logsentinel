@@ -4,6 +4,38 @@ import { api } from '../api';
 import type { Incident, TraceDetail, TraceLogLink } from '../types';
 import { correlationLabel } from '../traceId';
 import { SeverityBadge, formatTime } from './badges';
+import { TraceView } from './TraceView';
+
+function LogLine({ time, line }: { time?: string; line: string }) {
+  const [full, setFull] = useState(false);
+  const preview = logPreview(line);
+  const long = preview !== line;
+  return (
+    <div className="text-[11px] font-mono text-slate-400">
+      <button type="button" onClick={() => long && setFull((v) => !v)} className="text-left break-all">
+        <span className="text-slate-600 mr-2">{formatTime(time)}</span>
+        {full ? line : preview}
+      </button>
+    </div>
+  );
+}
+
+function logPreview(line: string): string {
+  const trimmed = line.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const message = parsed.message ?? parsed.msg ?? parsed.error;
+      const channel = parsed.channel;
+      if (typeof message === 'string' && message) {
+        return [typeof channel === 'string' ? channel : '', message].filter(Boolean).join(' · ');
+      }
+    } catch {
+      /* raw line */
+    }
+  }
+  return trimmed.length > 220 ? `${trimmed.slice(0, 220)}…` : trimmed;
+}
 
 function analysisText(log: string, trace: TraceDetail): string {
   const spans = trace.spans.slice(0, 30).map((sp) => {
@@ -47,6 +79,7 @@ export function TraceCorrelation({
   const [err, setErr] = useState('');
   const [verdict, setVerdict] = useState<Incident | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(false);
 
   if (!label || !projectId) return null;
 
@@ -130,35 +163,20 @@ export function TraceCorrelation({
           )}
         </div>
       )}
-      {link?.trace && (
-        <div className="space-y-1.5">
-          <div className="text-xs text-slate-200">
-            <span className={link.trace.has_error ? 'text-rose-300' : 'text-emerald-300'}>
-              {link.trace.has_error ? 'error' : 'ok'}
-            </span>{' '}
-            {link.trace.root_service} / {link.trace.root_operation}
-            <span className="text-slate-500"> · {Math.round(link.trace.duration_ms)} мс · {link.trace.span_count} spans</span>
-          </div>
-          {link.trace.error_message && <div className="text-xs text-rose-200/80">{link.trace.error_message}</div>}
-          <div className="max-h-40 overflow-y-auto space-y-0.5">
-            {link.trace.spans.slice(0, 12).map((sp) => (
-              <div key={sp.span_id} className="text-[11px] font-mono text-slate-400" style={{ paddingLeft: sp.depth * 12 }}>
-                <span className={sp.has_error ? 'text-rose-300' : 'text-slate-300'}>{sp.service}</span> {sp.operation}{' '}
-                <span className="text-slate-600">{Math.round(sp.duration_ms)}ms</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {link?.trace && <TraceView key={link.trace.trace_id} trace={link.trace} />}
       {logs && logs.entries.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">Связанные логи ({logs.entries.length})</div>
-          {logs.entries.slice(0, 8).map((entry, i) => (
-            <div key={i} className="text-[11px] font-mono text-slate-400 break-all">
-              <span className="text-slate-600 mr-2">{formatTime(entry.timestamp)}</span>
-              {entry.line}
-            </div>
-          ))}
+          <button
+            type="button"
+            onClick={() => setLogsOpen((v) => !v)}
+            className="text-[11px] uppercase tracking-wide text-slate-500 hover:text-slate-300"
+          >
+            Связанные логи ({logs.entries.length}) — {logsOpen ? 'скрыть' : 'показать'}
+          </button>
+          {logsOpen &&
+            logs.entries.slice(0, 8).map((entry, i) => (
+              <LogLine key={`${entry.timestamp}-${i}`} time={entry.timestamp} line={entry.line} />
+            ))}
         </div>
       )}
       {logs?.error && <div className="text-[11px] text-amber-300/90">{logs.error}</div>}

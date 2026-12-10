@@ -1,15 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink, Loader2, Search, Waypoints } from 'lucide-react';
+import { Loader2, Search, Waypoints } from 'lucide-react';
 import { api } from '../api';
 import type { GrafanaConnection, LokiDatasource, TraceDetail, TraceLogLink, TraceSearchResult } from '../types';
 import { formatTime } from './badges';
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms)) return '—';
-  if (ms < 1) return `${ms.toFixed(2)} мс`;
-  if (ms < 1000) return `${ms.toFixed(ms < 10 ? 1 : 0)} мс`;
-  return `${(ms / 1000).toFixed(2)} с`;
-}
+import { formatDuration, TraceView } from './TraceView';
 
 export function TracesPage() {
   const [connections, setConnections] = useState<GrafanaConnection[]>([]);
@@ -298,51 +292,8 @@ export function TracesPage() {
 
       {open && (
         <section className="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold text-slate-100">
-                {open.root_service} / {open.root_operation}
-              </div>
-              <div className="text-[11px] font-mono text-slate-500">{open.trace_id}</div>
-            </div>
-            {open.explore_url && (
-              <a
-                href={open.explore_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-indigo-300 hover:text-indigo-200"
-              >
-                Grafana <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-          <div className="divide-y divide-slate-800/80">
-            {open.spans.map((sp) => (
-              <div key={sp.span_id} className="px-4 py-2.5" style={{ paddingLeft: 16 + sp.depth * 16 }}>
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className={sp.has_error ? 'text-rose-300' : 'text-slate-200'}>
-                    {sp.service || '—'}
-                  </span>
-                  <span className="text-slate-400">{sp.operation}</span>
-                  <span className="text-xs text-slate-500">{formatDuration(sp.duration_ms)}</span>
-                  <span className="text-[11px] text-slate-600">+{formatDuration(sp.start_offset_ms)}</span>
-                </div>
-                {sp.tags && (
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {Object.entries(sp.tags).map(([k, v]) => (
-                      <span key={k} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-400">
-                        {k}={v}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {sp.logs?.map((line, i) => (
-                  <div key={i} className="mt-1 text-[11px] font-mono text-slate-500 break-all">
-                    {line}
-                  </div>
-                ))}
-              </div>
-            ))}
+          <div className="px-4 py-3">
+            <TraceView key={open.trace_id} trace={open} />
           </div>
           <div className="border-t border-slate-800 px-4 py-3 space-y-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
