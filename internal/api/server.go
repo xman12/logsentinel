@@ -62,6 +62,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger/{uid}/operations", s.handleListJaegerOperations)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/jaeger/{uid}/search", s.handleSearchJaegerTraces)
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger/{uid}/traces/{traceID}", s.handleGetJaegerTrace)
+	s.mux.HandleFunc("POST /api/grafana-connections/{id}/traces/{traceID}/logs", s.handleCorrelateTraceLogs)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/import-dashboard", s.handleImportGrafanaDashboard)
 
 	// Metric monitors
@@ -92,6 +93,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/projects/{id}/scan", s.handleScanProject)
 	s.mux.HandleFunc("POST /api/projects/{id}/analyze-log", s.handleAnalyzeManualLog)
 	s.mux.HandleFunc("POST /api/projects/{id}/search-logs", s.handleSearchProjectLogs)
+	s.mux.HandleFunc("POST /api/projects/{id}/correlate", s.handleCorrelateProjectLog)
 	s.mux.HandleFunc("GET /api/scan-runs", s.handleListScanRuns)
 
 	// Incidents

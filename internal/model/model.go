@@ -72,6 +72,25 @@ type TraceDetail struct {
 	Spans []TraceSpan `json:"spans"`
 }
 
+type ProjectLogHits struct {
+	ProjectID   string     `json:"project_id"`
+	ProjectName string     `json:"project_name"`
+	LogQL       string     `json:"logql,omitempty"`
+	Entries     []LogEntry `json:"entries"`
+	Error       string     `json:"error,omitempty"`
+}
+
+type TraceLogLink struct {
+	OK         bool             `json:"ok"`
+	TraceIDs   []string         `json:"trace_ids"`
+	TraceID    string           `json:"trace_id,omitempty"`
+	Trace      *TraceDetail     `json:"trace,omitempty"`
+	JaegerUID  string           `json:"jaeger_uid,omitempty"`
+	JaegerName string           `json:"jaeger_name,omitempty"`
+	Projects   []ProjectLogHits `json:"projects"`
+	Error      string           `json:"error,omitempty"`
+}
+
 type LLMProviderType string
 
 const (

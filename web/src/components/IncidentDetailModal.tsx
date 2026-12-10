@@ -15,6 +15,7 @@ import { api } from '../api';
 import type { Incident, IncidentStatus } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
 import { MetricChart } from './MetricChart';
+import { TraceCorrelation } from './TraceCorrelation';
 
 interface Props {
   incident: Incident;
@@ -287,6 +288,11 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
             <pre className="p-4 rounded-xl bg-black/60 border border-slate-800 text-xs font-mono text-rose-200 overflow-x-auto whitespace-pre-wrap">
               {incident.raw_log}
             </pre>
+            <TraceCorrelation
+              projectId={incident.project_id}
+              rawLog={[incident.raw_log, ...(incident.context_logs || []).map((e) => e.line)].join('\n')}
+              labels={incident.labels}
+            />
             {incident.labels && Object.keys(incident.labels).length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {Object.entries(incident.labels).map(([k, v]) => (

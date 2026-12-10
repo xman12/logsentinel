@@ -10,6 +10,7 @@ import type {
   LogSearchResult,
   LokiDatasource,
   TraceDetail,
+  TraceLogLink,
   TraceSearchResult,
   MetricCheckResult,
   MetricMonitor,
@@ -204,6 +205,19 @@ export const api = {
     request<{ ok: boolean; run?: ScanRun; error?: string }>(`/api/projects/${id}/scan`, {
       method: 'POST',
     }),
+  correlateProjectLog: (
+    projectId: string,
+    body: { raw_log?: string; labels?: Record<string, string>; trace_id?: string; lookback_minutes?: number }
+  ) =>
+    request<TraceLogLink>(`/api/projects/${projectId}/correlate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  correlateTraceLogs: (grafanaId: string, traceId: string, lookbackMinutes = 360) =>
+    request<TraceLogLink>(
+      `/api/grafana-connections/${grafanaId}/traces/${encodeURIComponent(traceId)}/logs`,
+      { method: 'POST', body: JSON.stringify({ lookback_minutes: lookbackMinutes }) }
+    ),
   searchProjectLogs: (
     projectId: string,
     body: {

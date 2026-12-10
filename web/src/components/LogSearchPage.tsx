@@ -3,6 +3,7 @@ import { Loader2, Search, Sparkles } from 'lucide-react';
 import { api } from '../api';
 import type { Incident, LogSearchResult, Project } from '../types';
 import { formatTime, SeverityBadge } from './badges';
+import { TraceCorrelation } from './TraceCorrelation';
 
 export function LogSearchPage() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -205,6 +206,7 @@ export function LogSearchPage() {
                   <pre className="text-[12px] leading-relaxed font-mono text-slate-200 whitespace-pre-wrap break-all">
                     <Highlight text={entry.line} query={query} mode={mode} caseInsensitive={caseInsensitive} />
                   </pre>
+                  <TraceCorrelation projectId={projectId} rawLog={entry.line} labels={entry.labels} />
                   {verdict?.index === i && (
                     <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1">
                       <div className="flex items-center gap-2">

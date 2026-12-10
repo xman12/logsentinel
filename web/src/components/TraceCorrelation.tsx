@@ -1,0 +1,161 @@
+import { useState } from 'react';
+import { Loader2, Sparkles, Waypoints } from 'lucide-react';
+import { api } from '../api';
+import type { Incident, TraceDetail, TraceLogLink } from '../types';
+import { extractTraceIDs } from '../traceId';
+import { SeverityBadge, formatTime } from './badges';
+
+function analysisText(log: string, trace: TraceDetail): string {
+  const spans = trace.spans.slice(0, 30).map((sp) => {
+    const tags = sp.tags
+      ? Object.entries(sp.tags)
+          .slice(0, 4)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(' ')
+      : '';
+    return `${'  '.repeat(sp.depth)}${sp.service} ${sp.operation} ${Math.round(sp.duration_ms)}ms${
+      sp.has_error ? ' ERROR' : ''
+    }${tags ? ' ' + tags : ''}`;
+  });
+  return [
+    log,
+    '',
+    `### Jaeger trace ${trace.trace_id}`,
+    `root: ${trace.root_service} ${trace.root_operation} ${Math.round(trace.duration_ms)}ms${
+      trace.has_error ? ' ERROR' : ''
+    }`,
+    trace.error_message ? `error: ${trace.error_message}` : '',
+    ...spans,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function TraceCorrelation({
+  projectId,
+  rawLog,
+  labels,
+}: {
+  projectId: string;
+  rawLog: string;
+  labels?: Record<string, string>;
+}) {
+  const ids = extractTraceIDs(rawLog, labels);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<TraceLogLink | null>(null);
+  const [err, setErr] = useState('');
+  const [verdict, setVerdict] = useState<Incident | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+
+  if (ids.length === 0 || !projectId) return null;
+
+  const load = async () => {
+    setOpen(true);
+    if (link || busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const res = await api.correlateProjectLog(projectId, {
+        raw_log: rawLog,
+        labels,
+        lookback_minutes: 360,
+      });
+      setLink(res);
+      if (res.error && !res.trace) setErr(res.error);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const analyze = async () => {
+    if (!link?.trace) return;
+    setAnalyzing(true);
+    setErr('');
+    try {
+      const inc = await api.analyzeManualLog(projectId, {
+        raw_log: analysisText(rawLog, link.trace),
+        labels,
+        save_incident: false,
+      });
+      setVerdict(inc);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const logs = link?.projects?.[0];
+
+  return (
+    <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={load}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-200 hover:text-white"
+        >
+          <Waypoints className="w-3.5 h-3.5" />
+          Трейс {ids[0].slice(0, 8)}…
+        </button>
+        {link?.trace && (
+          <button
+            type="button"
+            disabled={analyzing}
+            onClick={analyze}
+            className="inline-flex items-center gap-1 text-xs text-indigo-200 hover:text-white disabled:opacity-50"
+          >
+            {analyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            Разобрать вместе с трейсом
+          </button>
+        )}
+      </div>
+      {open && busy && <div className="text-xs text-slate-400">Ищем трейс и логи…</div>}
+      {err && <div className="text-xs text-rose-300">{err}</div>}
+      {link?.trace && (
+        <div className="space-y-1.5">
+          <div className="text-xs text-slate-200">
+            <span className={link.trace.has_error ? 'text-rose-300' : 'text-emerald-300'}>
+              {link.trace.has_error ? 'error' : 'ok'}
+            </span>{' '}
+            {link.trace.root_service} / {link.trace.root_operation}
+            <span className="text-slate-500"> · {Math.round(link.trace.duration_ms)} мс · {link.trace.span_count} spans</span>
+          </div>
+          {link.trace.error_message && <div className="text-xs text-rose-200/80">{link.trace.error_message}</div>}
+          <div className="max-h-40 overflow-y-auto space-y-0.5">
+            {link.trace.spans.slice(0, 12).map((sp) => (
+              <div key={sp.span_id} className="text-[11px] font-mono text-slate-400" style={{ paddingLeft: sp.depth * 12 }}>
+                <span className={sp.has_error ? 'text-rose-300' : 'text-slate-300'}>{sp.service}</span> {sp.operation}{' '}
+                <span className="text-slate-600">{Math.round(sp.duration_ms)}ms</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {logs && logs.entries.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-[11px] uppercase tracking-wide text-slate-500">Логи этого trace ID ({logs.entries.length})</div>
+          {logs.entries.slice(0, 8).map((entry, i) => (
+            <div key={i} className="text-[11px] font-mono text-slate-400 break-all">
+              <span className="text-slate-600 mr-2">{formatTime(entry.timestamp)}</span>
+              {entry.line}
+            </div>
+          ))}
+        </div>
+      )}
+      {logs?.error && <div className="text-[11px] text-amber-300/90">{logs.error}</div>}
+      {verdict && (
+        <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1">
+          <div className="flex items-center gap-2">
+            <SeverityBadge severity={verdict.severity} />
+            <span className="font-medium text-slate-100">{verdict.summary}</span>
+          </div>
+          {verdict.root_cause && <p className="text-slate-400">{verdict.root_cause}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

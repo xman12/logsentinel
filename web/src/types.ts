@@ -60,6 +60,25 @@ export interface TraceSearchResult {
   error?: string;
 }
 
+export interface ProjectLogHits {
+  project_id: string;
+  project_name: string;
+  logql?: string;
+  entries: LogEntry[];
+  error?: string;
+}
+
+export interface TraceLogLink {
+  ok: boolean;
+  trace_ids: string[];
+  trace_id?: string;
+  trace?: TraceDetail;
+  jaeger_uid?: string;
+  jaeger_name?: string;
+  projects: ProjectLogHits[];
+  error?: string;
+}
+
 export type LLMProviderType = 'openai_compat' | 'anthropic';
 
 export interface LLMProfile {

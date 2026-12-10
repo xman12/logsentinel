@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, Loader2, Search, Waypoints } from 'lucide-react';
 import { api } from '../api';
-import type { GrafanaConnection, LokiDatasource, TraceDetail, TraceSearchResult } from '../types';
+import type { GrafanaConnection, LokiDatasource, TraceDetail, TraceLogLink, TraceSearchResult } from '../types';
 import { formatTime } from './badges';
 
 function formatDuration(ms: number): string {
@@ -29,6 +29,8 @@ export function TracesPage() {
   const [result, setResult] = useState<TraceSearchResult | null>(null);
   const [open, setOpen] = useState<TraceDetail | null>(null);
   const [loadingTrace, setLoadingTrace] = useState('');
+  const [linkedLogs, setLinkedLogs] = useState<TraceLogLink | null>(null);
+  const [logsBusy, setLogsBusy] = useState(false);
 
   useEffect(() => {
     api.listGrafana().then((list) => {
@@ -91,7 +93,10 @@ export function TracesPage() {
       });
       setResult(res);
       if (!res.ok) setErr(res.error || 'Ошибка поиска трейсов');
-      if (res.trace) setOpen(res.trace);
+      if (res.trace) {
+        setOpen(res.trace);
+        void loadLinkedLogs(res.trace.trace_id);
+      }
     } catch (error) {
       setResult(null);
       setErr((error as Error).message);
@@ -100,13 +105,28 @@ export function TracesPage() {
     }
   };
 
+  const loadLinkedLogs = async (id: string) => {
+    if (!grafanaId) return;
+    setLogsBusy(true);
+    try {
+      const link = await api.correlateTraceLogs(grafanaId, id, lookback);
+      setLinkedLogs(link);
+    } catch (error) {
+      setErr((error as Error).message);
+    } finally {
+      setLogsBusy(false);
+    }
+  };
+
   const openTrace = async (id: string) => {
     if (!grafanaId || !uid) return;
     setLoadingTrace(id);
     setErr('');
+    setLinkedLogs(null);
     try {
       const detail = await api.getJaegerTrace(grafanaId, uid, id);
       setOpen(detail);
+      void loadLinkedLogs(detail.trace_id || id);
     } catch (error) {
       setErr((error as Error).message);
     } finally {
@@ -319,6 +339,32 @@ export function TracesPage() {
                 {sp.logs?.map((line, i) => (
                   <div key={i} className="mt-1 text-[11px] font-mono text-slate-500 break-all">
                     {line}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="border-t border-slate-800 px-4 py-3 space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Логи с этим trace ID
+              {logsBusy && <Loader2 className="inline w-3 h-3 ml-2 animate-spin" />}
+            </div>
+            {(linkedLogs?.projects || []).every((p) => p.entries.length === 0 && !p.error) && !logsBusy && (
+              <p className="text-xs text-slate-500">
+                В проектах этого подключения Grafana за выбранное окно строк с trace ID нет.
+              </p>
+            )}
+            {(linkedLogs?.projects || []).map((project) => (
+              <div key={project.project_id} className="space-y-1">
+                <div className="text-xs text-slate-300">
+                  {project.project_name}
+                  <span className="text-slate-500"> · {project.entries.length}</span>
+                </div>
+                {project.error && <div className="text-[11px] text-amber-300/90">{project.error}</div>}
+                {project.entries.slice(0, 8).map((entry, i) => (
+                  <div key={i} className="text-[11px] font-mono text-slate-400 break-all">
+                    <span className="text-slate-600 mr-2">{formatTime(entry.timestamp)}</span>
+                    {entry.line}
                   </div>
                 ))}
               </div>
