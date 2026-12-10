@@ -1,19 +1,21 @@
 import { useState } from 'react';
-import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, ShieldAlert } from 'lucide-react';
+import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, Search, ShieldAlert } from 'lucide-react';
 import { IncidentsPage } from './components/IncidentsPage';
 import { MetricsPage } from './components/MetricsPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { ConnectionsPage } from './components/ConnectionsPage';
 import { PlaygroundPage } from './components/PlaygroundPage';
 import { UsagePage } from './components/UsagePage';
+import { LogSearchPage } from './components/LogSearchPage';
 
-type Tab = 'incidents' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
+type Tab = 'incidents' | 'search' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'incidents', label: 'Инциденты', icon: <ShieldAlert className="w-4 h-4" /> },
+    { id: 'search', label: 'Поиск логов', icon: <Search className="w-4 h-4" /> },
     { id: 'metrics', label: 'Графики', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'projects', label: 'Проекты', icon: <FolderGit2 className="w-4 h-4" /> },
     { id: 'connections', label: 'Подключения', icon: <Plug className="w-4 h-4" /> },
@@ -63,6 +65,7 @@ export function App() {
       {/* Main content */}
       <main className="flex-1 p-5 md:p-8 max-w-6xl w-full mx-auto">
         {tab === 'incidents' && <IncidentsPage />}
+        {tab === 'search' && <LogSearchPage />}
         {tab === 'metrics' && <MetricsPage />}
         {tab === 'projects' && <ProjectsPage />}
         {tab === 'connections' && <ConnectionsPage />}

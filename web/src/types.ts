@@ -73,6 +73,20 @@ export interface LogEntry {
   labels?: Record<string, string>;
 }
 
+export interface LogSearchHit extends LogEntry {
+  matches: number;
+}
+
+export interface LogSearchResult {
+  ok: boolean;
+  logql?: string;
+  count?: number;
+  occurrences?: number;
+  lookback_minutes?: number;
+  entries?: LogSearchHit[];
+  error?: string;
+}
+
 export interface CodeEvidence {
   file_path: string;
   start_line?: number;

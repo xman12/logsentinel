@@ -86,6 +86,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/local-repos", s.handleListLocalRepos)
 	s.mux.HandleFunc("POST /api/projects/{id}/scan", s.handleScanProject)
 	s.mux.HandleFunc("POST /api/projects/{id}/analyze-log", s.handleAnalyzeManualLog)
+	s.mux.HandleFunc("POST /api/projects/{id}/search-logs", s.handleSearchProjectLogs)
 	s.mux.HandleFunc("GET /api/scan-runs", s.handleListScanRuns)
 
 	// Incidents

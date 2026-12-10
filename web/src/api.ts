@@ -7,6 +7,7 @@ import type {
   LLMProfile,
   LLMUsageStats,
   LogEntry,
+  LogSearchResult,
   LokiDatasource,
   MetricCheckResult,
   MetricMonitor,
@@ -169,6 +170,20 @@ export const api = {
   scanProject: (id: string) =>
     request<{ ok: boolean; run?: ScanRun; error?: string }>(`/api/projects/${id}/scan`, {
       method: 'POST',
+    }),
+  searchProjectLogs: (
+    projectId: string,
+    body: {
+      query: string;
+      mode?: 'contains' | 'regex';
+      case_insensitive?: boolean;
+      lookback_minutes?: number;
+      limit?: number;
+    }
+  ) =>
+    request<LogSearchResult>(`/api/projects/${projectId}/search-logs`, {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
   analyzeManualLog: (
     projectId: string,

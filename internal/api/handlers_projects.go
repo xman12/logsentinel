@@ -7,7 +7,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"logsentinel/internal/grafana"
+	"logsentinel/internal/logql"
 	"logsentinel/internal/model"
 )
 
@@ -158,6 +161,95 @@ func (s *Server) handleAnalyzeManualLog(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, inc)
+}
+
+func (s *Server) handleSearchProjectLogs(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Query           string `json:"query"`
+		Mode            string `json:"mode"`
+		CaseInsensitive bool   `json:"case_insensitive"`
+		LookbackMinutes int    `json:"lookback_minutes"`
+		Limit           int    `json:"limit"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if req.Mode == "" {
+		req.Mode = "contains"
+	}
+	if req.LookbackMinutes <= 0 {
+		req.LookbackMinutes = 60
+	}
+	if req.LookbackMinutes > 7*24*60 {
+		req.LookbackMinutes = 7 * 24 * 60
+	}
+	if req.Limit <= 0 {
+		req.Limit = 100
+	}
+	if req.Limit > 500 {
+		req.Limit = 500
+	}
+
+	project, err := s.store.GetProject(r.Context(), id, false)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	built, err := logql.BuildSearch(project.LogQLQuery, req.Query, req.Mode, req.CaseInsensitive)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	conn, err := s.store.GetGrafanaConnection(r.Context(), project.GrafanaConnectionID, true)
+	if err != nil {
+		mapStoreError(w, err)
+		return
+	}
+	client := grafana.NewClientFromConnection(conn)
+	end := time.Now().UTC()
+	start := end.Add(-time.Duration(req.LookbackMinutes) * time.Minute)
+	entries, err := client.QueryRange(r.Context(), project.LokiDatasourceUID, built, start, end, req.Limit)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"logql": built,
+			"error": err.Error(),
+		})
+		return
+	}
+
+	type hit struct {
+		Timestamp time.Time         `json:"timestamp"`
+		Line      string            `json:"line"`
+		Labels    map[string]string `json:"labels,omitempty"`
+		Matches   int               `json:"matches"`
+	}
+	hits := make([]hit, 0, len(entries))
+	totalMatches := 0
+	for _, e := range entries {
+		n := logql.CountMatches(e.Line, req.Query, req.Mode, req.CaseInsensitive)
+		if n == 0 {
+			n = 1
+		}
+		totalMatches += n
+		hits = append(hits, hit{
+			Timestamp: e.Timestamp,
+			Line:      e.Line,
+			Labels:    e.Labels,
+			Matches:   n,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":               true,
+		"logql":            built,
+		"count":            len(hits),
+		"occurrences":      totalMatches,
+		"lookback_minutes": req.LookbackMinutes,
+		"entries":          hits,
+	})
 }
 
 func (s *Server) handleListScanRuns(w http.ResponseWriter, r *http.Request) {
