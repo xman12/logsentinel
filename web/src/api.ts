@@ -221,11 +221,14 @@ export const api = {
   searchProjectLogs: (
     projectId: string,
     body: {
-      query: string;
+      query?: string;
       mode?: 'contains' | 'regex';
       case_insensitive?: boolean;
       lookback_minutes?: number;
       limit?: number;
+      channel?: string;
+      from?: string;
+      to?: string;
     }
   ) =>
     request<LogSearchResult>(`/api/projects/${projectId}/search-logs`, {

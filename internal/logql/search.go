@@ -50,10 +50,14 @@ func StreamSelector(logql string) (string, error) {
 // BuildSearch appends a line filter that matches needle inside the project's stream.
 // mode is "contains" (substring) or "regex".
 func BuildSearch(baseLogQL, needle, mode string, caseInsensitive bool) (string, error) {
+	return BuildSearchFiltered(baseLogQL, needle, mode, caseInsensitive, "")
+}
+
+// BuildSearchFiltered is BuildSearch plus an optional JSON/logfmt channel filter.
+// An empty needle with an empty channel returns the project stream selector, so a
+// date window can be searched without a text query.
+func BuildSearchFiltered(baseLogQL, needle, mode string, caseInsensitive bool, channel string) (string, error) {
 	needle = strings.TrimSpace(needle)
-	if needle == "" {
-		return "", fmt.Errorf("пустой поисковый запрос")
-	}
 	if utf8.RuneCountInString(needle) > 500 {
 		return "", fmt.Errorf("запрос длиннее 500 символов")
 	}
@@ -61,13 +65,25 @@ func BuildSearch(baseLogQL, needle, mode string, caseInsensitive bool) (string, 
 	if err != nil {
 		return "", err
 	}
+	clause, err := channelClause(channel)
+	if err != nil {
+		return "", err
+	}
+	if needle == "" {
+		if clause == "" {
+			return "", fmt.Errorf("пустой поисковый запрос")
+		}
+		return selector + clause, nil
+	}
 
+	var text string
 	switch mode {
 	case "", "contains":
 		if caseInsensitive {
-			return selector + ` |~ "(?i)` + escapeLogQLRegex(regexp.QuoteMeta(needle)) + `"`, nil
+			text = ` |~ "(?i)` + escapeLogQLRegex(regexp.QuoteMeta(needle)) + `"`
+		} else {
+			text = ` |= "` + escapeLogQLString(needle) + `"`
 		}
-		return selector + ` |= "` + escapeLogQLString(needle) + `"`, nil
 	case "regex":
 		if _, err := regexp.Compile(needle); err != nil {
 			return "", fmt.Errorf("некорректное регулярное выражение: %w", err)
@@ -76,10 +92,27 @@ func BuildSearch(baseLogQL, needle, mode string, caseInsensitive bool) (string, 
 		if caseInsensitive && !strings.HasPrefix(needle, "(?i)") && !strings.HasPrefix(needle, "(?i:") {
 			body = "(?i)" + body
 		}
-		return selector + ` |~ "` + body + `"`, nil
+		text = ` |~ "` + body + `"`
 	default:
 		return "", fmt.Errorf("mode must be contains or regex")
 	}
+	return selector + clause + text, nil
+}
+
+func channelClause(channel string) (string, error) {
+	channel = strings.TrimSpace(channel)
+	if channel == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(channel) > 80 {
+		return "", fmt.Errorf("channel длиннее 80 символов")
+	}
+	if strings.ContainsAny(channel, "\"\\\n\r") {
+		return "", fmt.Errorf("недопустимые символы в channel")
+	}
+	quoted := regexp.QuoteMeta(channel)
+	body := `(?i)(?:"channel"\s*:\s*"` + quoted + `"|channel=` + quoted + `\b)`
+	return ` |~ "` + escapeLogQLRegex(body) + `"`, nil
 }
 
 // CountMatches returns how many times needle occurs in line.

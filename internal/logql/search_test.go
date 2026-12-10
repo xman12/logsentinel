@@ -35,6 +35,28 @@ func TestBuildSearchRegex(t *testing.T) {
 	}
 }
 
+func TestBuildSearchChannelAndEmptyNeedle(t *testing.T) {
+	got, err := BuildSearchFiltered(`{app="orders"} |~ "error"`, `PaymentFailed`, "contains", true, "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{app="orders"} |~ "(?i)(?:\"channel\"\\s*:\\s*\"request\"|channel=request\\b)" |~ "(?i)PaymentFailed"`
+	if got != want {
+		t.Fatalf("got %s", got)
+	}
+
+	got, err = BuildSearchFiltered(`{app="orders"}`, "", "contains", true, "app.http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != `{app="orders"} |~ "(?i)(?:\"channel\"\\s*:\\s*\"app\\.http\"|channel=app\\.http\\b)"` {
+		t.Fatalf("channel only: %s", got)
+	}
+	if _, err := BuildSearchFiltered(`{app="orders"}`, "", "contains", false, ""); err == nil {
+		t.Fatal("expected empty query error")
+	}
+}
+
 func TestCountMatches(t *testing.T) {
 	line := "Error: timeout then ERROR again timeout"
 	if n := CountMatches(line, "timeout", "contains", false); n != 2 {

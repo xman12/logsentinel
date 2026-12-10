@@ -12,6 +12,9 @@ export function LogSearchPage() {
   const [mode, setMode] = useState<'contains' | 'regex'>('contains');
   const [caseInsensitive, setCaseInsensitive] = useState(true);
   const [lookback, setLookback] = useState(60);
+  const [channel, setChannel] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [limit, setLimit] = useState(100);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LogSearchResult | null>(null);
@@ -26,9 +29,12 @@ export function LogSearchPage() {
     });
   }, []);
 
+  const canSearch = Boolean(projectId && (query.trim() || channel.trim() || from || to));
+  const customRange = Boolean(from || to);
+
   const search = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!projectId || !query.trim()) return;
+    if (!projectId || !canSearch) return;
     setBusy(true);
     setErr('');
     setVerdict(null);
@@ -39,6 +45,9 @@ export function LogSearchPage() {
         case_insensitive: caseInsensitive,
         lookback_minutes: lookback,
         limit,
+        channel: channel.trim() || undefined,
+        from: localToISO(from),
+        to: localToISO(to),
       });
       setResult(res);
       if (!res.ok) setErr(res.error || 'Ошибка поиска');
@@ -73,7 +82,7 @@ export function LogSearchPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-100">Поиск по логам</h1>
         <p className="text-sm text-slate-400 mt-0.5">
-          Ищет вхождения строки в Loki внутри потока выбранного проекта. Селектор берётся из LogQL проекта, к нему добавляется фильтр строки.
+          Ищет строки в Loki внутри потока проекта. Можно сузить выборку полем channel и интервалом дат. Если даты пустые, используется окно справа.
         </p>
       </div>
 
@@ -101,8 +110,9 @@ export function LogSearchPage() {
           </select>
           <select
             value={lookback}
+            disabled={customRange}
             onChange={(e) => setLookback(Number(e.target.value))}
-            className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-200"
+            className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-200 disabled:opacity-40"
           >
             <option value={15}>15 мин</option>
             <option value={60}>1 час</option>
@@ -131,6 +141,44 @@ export function LogSearchPage() {
             Без учёта регистра
           </label>
         </div>
+        <div className="flex flex-wrap gap-3">
+          <input
+            value={channel}
+            onChange={(e) => setChannel(e.target.value)}
+            placeholder="channel, например request"
+            className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100 min-w-[220px] focus:outline-none focus:border-indigo-500"
+          />
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            С
+            <input
+              type="datetime-local"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-400">
+            По
+            <input
+              type="datetime-local"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-100"
+            />
+          </label>
+          {customRange && (
+            <button
+              type="button"
+              onClick={() => {
+                setFrom('');
+                setTo('');
+              }}
+              className="text-xs text-slate-400 hover:text-slate-200"
+            >
+              Сбросить даты
+            </button>
+          )}
+        </div>
         <div className="flex gap-2">
           <input
             value={query}
@@ -140,7 +188,7 @@ export function LogSearchPage() {
           />
           <button
             type="submit"
-            disabled={busy || !projectId || !query.trim()}
+            disabled={busy || !canSearch}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
@@ -158,8 +206,18 @@ export function LogSearchPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-300">
             <div>
               Строк: <strong className="text-slate-100">{result.count ?? 0}</strong>
-              {' · '}
-              Вхождений: <strong className="text-slate-100">{result.occurrences ?? 0}</strong>
+              {query.trim() && (
+                <>
+                  {' · '}
+                  Вхождений: <strong className="text-slate-100">{result.occurrences ?? 0}</strong>
+                </>
+              )}
+              {result.from && result.to && (
+                <>
+                  {' · '}
+                  {formatTime(result.from)} — {formatTime(result.to)}
+                </>
+              )}
             </div>
             {result.logql && (
               <code className="text-[11px] font-mono text-slate-400 bg-slate-950 border border-slate-800 rounded px-2 py-1 max-w-full truncate">
@@ -179,7 +237,7 @@ export function LogSearchPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                     <div className="flex flex-wrap items-center gap-2">
                       <span>{formatTime(entry.timestamp)}</span>
-                      <span className="text-indigo-300">×{entry.matches}</span>
+                      {query.trim() && <span className="text-indigo-300">×{entry.matches}</span>}
                       {entry.labels &&
                         Object.entries(entry.labels)
                           .slice(0, 4)
@@ -224,6 +282,13 @@ export function LogSearchPage() {
       )}
     </div>
   );
+}
+
+function localToISO(value: string): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString();
 }
 
 function Highlight({

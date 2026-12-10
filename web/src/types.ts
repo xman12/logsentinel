@@ -143,6 +143,9 @@ export interface LogSearchResult {
   count?: number;
   occurrences?: number;
   lookback_minutes?: number;
+  channel?: string;
+  from?: string;
+  to?: string;
   entries?: LogSearchHit[];
   error?: string;
 }
