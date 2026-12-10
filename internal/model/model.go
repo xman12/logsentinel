@@ -32,6 +32,46 @@ type LokiDatasource struct {
 	IsDefault bool   `json:"is_default"`
 }
 
+type TraceSearchQuery struct {
+	Service         string
+	Operation       string
+	Tags            string
+	LookbackMinutes int
+	Limit           int
+	ErrorsOnly      bool
+}
+
+type TraceSummary struct {
+	TraceID       string    `json:"trace_id"`
+	RootService   string    `json:"root_service"`
+	RootOperation string    `json:"root_operation"`
+	StartTime     time.Time `json:"start_time"`
+	DurationMs    float64   `json:"duration_ms"`
+	SpanCount     int       `json:"span_count"`
+	Services      []string  `json:"services"`
+	HasError      bool      `json:"has_error"`
+	ErrorMessage  string    `json:"error_message,omitempty"`
+	ExploreURL    string    `json:"explore_url,omitempty"`
+}
+
+type TraceSpan struct {
+	SpanID        string            `json:"span_id"`
+	ParentSpanID  string            `json:"parent_span_id,omitempty"`
+	Service       string            `json:"service"`
+	Operation     string            `json:"operation"`
+	StartOffsetMs float64           `json:"start_offset_ms"`
+	DurationMs    float64           `json:"duration_ms"`
+	HasError      bool              `json:"has_error"`
+	Depth         int               `json:"depth"`
+	Tags          map[string]string `json:"tags,omitempty"`
+	Logs          []string          `json:"logs,omitempty"`
+}
+
+type TraceDetail struct {
+	TraceSummary
+	Spans []TraceSpan `json:"spans"`
+}
+
 type LLMProviderType string
 
 const (
@@ -140,22 +180,22 @@ type MetricSeries struct {
 }
 
 type MetricSnapshot struct {
-	MonitorID     string            `json:"monitor_id"`
-	MonitorName   string            `json:"monitor_name"`
-	DashboardUID  string            `json:"dashboard_uid,omitempty"`
-	PanelTitle    string            `json:"panel_title,omitempty"`
-	PromQL        string            `json:"promql"`
-	DetectorType  string            `json:"detector_type"`
-	Reason        string            `json:"reason"`
-	Direction     string            `json:"direction"`
-	BaselineAvg   float64           `json:"baseline_avg"`
-	RecentAvg     float64           `json:"recent_avg"`
-	PeakValue     float64           `json:"peak_value"`
-	PeakTime      time.Time         `json:"peak_time"`
-	ZScore        float64           `json:"z_score,omitempty"`
-	GrowthPct     float64           `json:"growth_pct,omitempty"`
-	SeriesLabels  map[string]string `json:"series_labels,omitempty"`
-	Points        []MetricPoint     `json:"points"`
+	MonitorID    string            `json:"monitor_id"`
+	MonitorName  string            `json:"monitor_name"`
+	DashboardUID string            `json:"dashboard_uid,omitempty"`
+	PanelTitle   string            `json:"panel_title,omitempty"`
+	PromQL       string            `json:"promql"`
+	DetectorType string            `json:"detector_type"`
+	Reason       string            `json:"reason"`
+	Direction    string            `json:"direction"`
+	BaselineAvg  float64           `json:"baseline_avg"`
+	RecentAvg    float64           `json:"recent_avg"`
+	PeakValue    float64           `json:"peak_value"`
+	PeakTime     time.Time         `json:"peak_time"`
+	ZScore       float64           `json:"z_score,omitempty"`
+	GrowthPct    float64           `json:"growth_pct,omitempty"`
+	SeriesLabels map[string]string `json:"series_labels,omitempty"`
+	Points       []MetricPoint     `json:"points"`
 }
 
 type MetricDetectorType string
@@ -215,38 +255,38 @@ type DashboardImportResult struct {
 }
 
 type Incident struct {
-	ID                 string             `json:"id"`
-	ProjectID          string             `json:"project_id"`
-	ProjectName        string             `json:"project_name,omitempty"`
-	SourceType         IncidentSourceType `json:"source_type"`
-	Fingerprint        string             `json:"fingerprint"`
-	Status             IncidentStatus     `json:"status"`
-	NeedsAction        bool               `json:"needs_action"`
-	Severity           IncidentSeverity   `json:"severity"`
-	Category           string             `json:"category"`
-	Summary            string             `json:"summary"`
-	RootCause          string             `json:"root_cause"`
-	RecommendedActions []string           `json:"recommended_actions"`
-	Evidence           []CodeEvidence     `json:"evidence"`
-	AgentSteps         []AgentStep        `json:"agent_steps"`
-	Confidence         float64            `json:"confidence"`
-	RawLog             string             `json:"raw_log"`
-	ContextLogs        []LogEntry         `json:"context_logs"`
-	MetricData         *MetricSnapshot    `json:"metric_data,omitempty"`
-	Labels             map[string]string  `json:"labels"`
-	Occurrences        int                `json:"occurrences"`
-	FirstSeenAt        time.Time          `json:"first_seen_at"`
-	LastSeenAt         time.Time          `json:"last_seen_at"`
-	AnalyzedAt         *time.Time         `json:"analyzed_at,omitempty"`
-	AnalysisError      string             `json:"analysis_error,omitempty"`
-	LLMModelUsed       string             `json:"llm_model_used,omitempty"`
-	LLMPromptTokens    int                `json:"llm_prompt_tokens,omitempty"`
-	LLMCompletionTokens int               `json:"llm_completion_tokens,omitempty"`
-	LLMTotalTokens     int                `json:"llm_total_tokens,omitempty"`
-	LLMCalls           int                `json:"llm_calls,omitempty"`
-	LLMTokensEstimated bool               `json:"llm_tokens_estimated,omitempty"`
-	CreatedAt          time.Time          `json:"created_at"`
-	UpdatedAt          time.Time          `json:"updated_at"`
+	ID                  string             `json:"id"`
+	ProjectID           string             `json:"project_id"`
+	ProjectName         string             `json:"project_name,omitempty"`
+	SourceType          IncidentSourceType `json:"source_type"`
+	Fingerprint         string             `json:"fingerprint"`
+	Status              IncidentStatus     `json:"status"`
+	NeedsAction         bool               `json:"needs_action"`
+	Severity            IncidentSeverity   `json:"severity"`
+	Category            string             `json:"category"`
+	Summary             string             `json:"summary"`
+	RootCause           string             `json:"root_cause"`
+	RecommendedActions  []string           `json:"recommended_actions"`
+	Evidence            []CodeEvidence     `json:"evidence"`
+	AgentSteps          []AgentStep        `json:"agent_steps"`
+	Confidence          float64            `json:"confidence"`
+	RawLog              string             `json:"raw_log"`
+	ContextLogs         []LogEntry         `json:"context_logs"`
+	MetricData          *MetricSnapshot    `json:"metric_data,omitempty"`
+	Labels              map[string]string  `json:"labels"`
+	Occurrences         int                `json:"occurrences"`
+	FirstSeenAt         time.Time          `json:"first_seen_at"`
+	LastSeenAt          time.Time          `json:"last_seen_at"`
+	AnalyzedAt          *time.Time         `json:"analyzed_at,omitempty"`
+	AnalysisError       string             `json:"analysis_error,omitempty"`
+	LLMModelUsed        string             `json:"llm_model_used,omitempty"`
+	LLMPromptTokens     int                `json:"llm_prompt_tokens,omitempty"`
+	LLMCompletionTokens int                `json:"llm_completion_tokens,omitempty"`
+	LLMTotalTokens      int                `json:"llm_total_tokens,omitempty"`
+	LLMCalls            int                `json:"llm_calls,omitempty"`
+	LLMTokensEstimated  bool               `json:"llm_tokens_estimated,omitempty"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
 }
 
 type IncidentFilter struct {

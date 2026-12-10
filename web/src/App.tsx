@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, Search, ShieldAlert } from 'lucide-react';
+import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, Search, ShieldAlert, Waypoints } from 'lucide-react';
 import { IncidentsPage } from './components/IncidentsPage';
 import { MetricsPage } from './components/MetricsPage';
 import { ProjectsPage } from './components/ProjectsPage';
@@ -7,8 +7,9 @@ import { ConnectionsPage } from './components/ConnectionsPage';
 import { PlaygroundPage } from './components/PlaygroundPage';
 import { UsagePage } from './components/UsagePage';
 import { LogSearchPage } from './components/LogSearchPage';
+import { TracesPage } from './components/TracesPage';
 
-type Tab = 'incidents' | 'search' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
+type Tab = 'incidents' | 'search' | 'traces' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
@@ -16,6 +17,7 @@ export function App() {
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'incidents', label: 'Инциденты', icon: <ShieldAlert className="w-4 h-4" /> },
     { id: 'search', label: 'Поиск логов', icon: <Search className="w-4 h-4" /> },
+    { id: 'traces', label: 'Трейсы', icon: <Waypoints className="w-4 h-4" /> },
     { id: 'metrics', label: 'Графики', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'projects', label: 'Проекты', icon: <FolderGit2 className="w-4 h-4" /> },
     { id: 'connections', label: 'Подключения', icon: <Plug className="w-4 h-4" /> },
@@ -33,7 +35,7 @@ export function App() {
           </div>
           <div>
             <div className="font-bold text-sm tracking-tight text-slate-100">LogSentinel</div>
-            <div className="text-[11px] text-slate-400">Loki • GitLab • AI</div>
+            <div className="text-[11px] text-slate-400">Loki • Jaeger • AI</div>
           </div>
         </div>
 
@@ -66,6 +68,7 @@ export function App() {
       <main className="flex-1 p-5 md:p-8 max-w-6xl w-full mx-auto">
         {tab === 'incidents' && <IncidentsPage />}
         {tab === 'search' && <LogSearchPage />}
+        {tab === 'traces' && <TracesPage />}
         {tab === 'metrics' && <MetricsPage />}
         {tab === 'projects' && <ProjectsPage />}
         {tab === 'connections' && <ConnectionsPage />}

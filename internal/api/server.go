@@ -57,6 +57,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/loki/{uid}/labels/{label}/values", s.handleListLokiLabelValues)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/loki/{uid}/preview", s.handlePreviewLokiQuery)
 	s.mux.HandleFunc("GET /api/grafana-connections/{id}/metric-datasources", s.handleListMetricDatasources)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger-datasources", s.handleListJaegerDatasources)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger/{uid}/services", s.handleListJaegerServices)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger/{uid}/operations", s.handleListJaegerOperations)
+	s.mux.HandleFunc("POST /api/grafana-connections/{id}/jaeger/{uid}/search", s.handleSearchJaegerTraces)
+	s.mux.HandleFunc("GET /api/grafana-connections/{id}/jaeger/{uid}/traces/{traceID}", s.handleGetJaegerTrace)
 	s.mux.HandleFunc("POST /api/grafana-connections/{id}/import-dashboard", s.handleImportGrafanaDashboard)
 
 	// Metric monitors

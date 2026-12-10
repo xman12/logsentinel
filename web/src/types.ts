@@ -23,6 +23,43 @@ export interface LokiDatasource {
   is_default: boolean;
 }
 
+export interface TraceSummary {
+  trace_id: string;
+  root_service: string;
+  root_operation: string;
+  start_time: string;
+  duration_ms: number;
+  span_count: number;
+  services: string[];
+  has_error: boolean;
+  error_message?: string;
+  explore_url?: string;
+}
+
+export interface TraceSpan {
+  span_id: string;
+  parent_span_id?: string;
+  service: string;
+  operation: string;
+  start_offset_ms: number;
+  duration_ms: number;
+  has_error: boolean;
+  depth: number;
+  tags?: Record<string, string>;
+  logs?: string[];
+}
+
+export interface TraceDetail extends TraceSummary {
+  spans: TraceSpan[];
+}
+
+export interface TraceSearchResult {
+  ok: boolean;
+  traces?: TraceSummary[];
+  trace?: TraceDetail;
+  error?: string;
+}
+
 export type LLMProviderType = 'openai_compat' | 'anthropic';
 
 export interface LLMProfile {

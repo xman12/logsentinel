@@ -9,6 +9,8 @@ import type {
   LogEntry,
   LogSearchResult,
   LokiDatasource,
+  TraceDetail,
+  TraceSearchResult,
   MetricCheckResult,
   MetricMonitor,
   Project,
@@ -85,6 +87,37 @@ export const api = {
     ),
   listMetricDatasources: (grafanaId: string) =>
     request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/metric-datasources`),
+  listJaegerDatasources: (grafanaId: string) =>
+    request<LokiDatasource[]>(`/api/grafana-connections/${grafanaId}/jaeger-datasources`),
+  listJaegerServices: (grafanaId: string, uid: string) =>
+    request<string[]>(
+      `/api/grafana-connections/${grafanaId}/jaeger/${encodeURIComponent(uid)}/services`
+    ),
+  listJaegerOperations: (grafanaId: string, uid: string, service: string) =>
+    request<string[]>(
+      `/api/grafana-connections/${grafanaId}/jaeger/${encodeURIComponent(uid)}/operations?service=${encodeURIComponent(service)}`
+    ),
+  searchJaegerTraces: (
+    grafanaId: string,
+    uid: string,
+    body: {
+      service?: string;
+      operation?: string;
+      tags?: string;
+      lookback_minutes?: number;
+      limit?: number;
+      errors_only?: boolean;
+      trace_id?: string;
+    }
+  ) =>
+    request<TraceSearchResult>(
+      `/api/grafana-connections/${grafanaId}/jaeger/${encodeURIComponent(uid)}/search`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  getJaegerTrace: (grafanaId: string, uid: string, traceId: string) =>
+    request<TraceDetail>(
+      `/api/grafana-connections/${grafanaId}/jaeger/${encodeURIComponent(uid)}/traces/${encodeURIComponent(traceId)}`
+    ),
   importGrafanaDashboard: (grafanaId: string, dashboard_url: string) =>
     request<DashboardImportResult>(`/api/grafana-connections/${grafanaId}/import-dashboard`, {
       method: 'POST',
