@@ -72,6 +72,10 @@ export interface TraceLogLink {
   ok: boolean;
   trace_ids: string[];
   trace_id?: string;
+  sentry_trace_id?: string;
+  match_by?: string;
+  match_value?: string;
+  attributes?: { key: string; value: string }[];
   trace?: TraceDetail;
   jaeger_uid?: string;
   jaeger_name?: string;

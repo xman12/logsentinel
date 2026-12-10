@@ -1,28 +1,26 @@
-const reKeyed =
+const reSentry = /sentry-trace["'\s:=]+([0-9a-f]{32})-([0-9a-f]{16})/i;
+const reRequest = /(?:x-request-id|request[_-]?id|x-correlation-id|correlation[_-]?id)["'\s:=]+([A-Za-z0-9_.:-]{6,80})/i;
+const reJaeger =
   /(?:^|[^a-z0-9])(?:trace[_-]?id|traceid|otel[._]trace[._]id|uber-trace-id)["'\s:=]+([0-9a-f]{16}|[0-9a-f]{32})\b/gi;
-const reW3C = /\b00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}\b/gi;
+const reW3C = /\b00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}\b/i;
 
-const labelKeys = new Set(['trace_id', 'traceid', 'trace-id', 'otel.trace_id', 'otel_trace_id']);
+export function correlationLabel(line: string, labels?: Record<string, string>): string | null {
+  const text = `${line}\n${labels ? Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(' ') : ''}`;
+  if (reW3C.test(text) || hasJaegerKey(text)) return 'Трейс';
+  if (reSentry.test(text)) return 'Sentry-trace';
+  const req = text.match(reRequest);
+  if (req) return `Тег ${req[1].slice(0, 12)}`;
+  return null;
+}
 
-export function extractTraceIDs(line: string, labels?: Record<string, string>): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (id?: string) => {
-    const norm = (id || '').trim().toLowerCase();
-    if ((norm.length !== 16 && norm.length !== 32) || seen.has(norm)) return;
-    if (!/^[0-9a-f]+$/.test(norm)) return;
-    seen.add(norm);
-    out.push(norm);
-  };
-  for (const m of line.matchAll(reW3C)) add(m[1]);
-  for (const m of line.matchAll(reKeyed)) add(m[1]);
-  if (labels) {
-    for (const [k, v] of Object.entries(labels)) {
-      if (!labelKeys.has(k.toLowerCase())) continue;
-      add(v);
-      const head = v.split(':')[0];
-      add(head);
-    }
+function hasJaegerKey(text: string): boolean {
+  reJaeger.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = reJaeger.exec(text))) {
+    const start = m.index;
+    const prefix = text.slice(Math.max(0, start - 8), start).toLowerCase();
+    if (prefix.includes('sentry')) continue;
+    return true;
   }
-  return out.slice(0, 3);
+  return false;
 }

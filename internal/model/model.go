@@ -81,14 +81,23 @@ type ProjectLogHits struct {
 }
 
 type TraceLogLink struct {
-	OK         bool             `json:"ok"`
-	TraceIDs   []string         `json:"trace_ids"`
-	TraceID    string           `json:"trace_id,omitempty"`
-	Trace      *TraceDetail     `json:"trace,omitempty"`
-	JaegerUID  string           `json:"jaeger_uid,omitempty"`
-	JaegerName string           `json:"jaeger_name,omitempty"`
-	Projects   []ProjectLogHits `json:"projects"`
-	Error      string           `json:"error,omitempty"`
+	OK            bool                   `json:"ok"`
+	TraceIDs      []string               `json:"trace_ids"`
+	TraceID       string                 `json:"trace_id,omitempty"`
+	SentryTraceID string                 `json:"sentry_trace_id,omitempty"`
+	MatchBy       string                 `json:"match_by,omitempty"`
+	MatchValue    string                 `json:"match_value,omitempty"`
+	Attributes    []CorrelationAttribute `json:"attributes,omitempty"`
+	Trace         *TraceDetail           `json:"trace,omitempty"`
+	JaegerUID     string                 `json:"jaeger_uid,omitempty"`
+	JaegerName    string                 `json:"jaeger_name,omitempty"`
+	Projects      []ProjectLogHits       `json:"projects"`
+	Error         string                 `json:"error,omitempty"`
+}
+
+type CorrelationAttribute struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type LLMProviderType string

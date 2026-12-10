@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Loader2, Sparkles, Waypoints } from 'lucide-react';
 import { api } from '../api';
 import type { Incident, TraceDetail, TraceLogLink } from '../types';
-import { extractTraceIDs } from '../traceId';
+import { correlationLabel } from '../traceId';
 import { SeverityBadge, formatTime } from './badges';
 
 function analysisText(log: string, trace: TraceDetail): string {
@@ -40,7 +40,7 @@ export function TraceCorrelation({
   rawLog: string;
   labels?: Record<string, string>;
 }) {
-  const ids = extractTraceIDs(rawLog, labels);
+  const label = correlationLabel(rawLog, labels);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<TraceLogLink | null>(null);
@@ -48,7 +48,7 @@ export function TraceCorrelation({
   const [verdict, setVerdict] = useState<Incident | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
 
-  if (ids.length === 0 || !projectId) return null;
+  if (!label || !projectId) return null;
 
   const load = async () => {
     setOpen(true);
@@ -99,7 +99,7 @@ export function TraceCorrelation({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-200 hover:text-white"
         >
           <Waypoints className="w-3.5 h-3.5" />
-          Трейс {ids[0].slice(0, 8)}…
+          {label}
         </button>
         {link?.trace && (
           <button
@@ -115,6 +115,21 @@ export function TraceCorrelation({
       </div>
       {open && busy && <div className="text-xs text-slate-400">Ищем трейс и логи…</div>}
       {err && <div className="text-xs text-rose-300">{err}</div>}
+      {link && (
+        <div className="text-[11px] text-slate-400">
+          {link.match_by === 'tag' && `Jaeger найден по тегу ${link.match_value}. `}
+          {link.match_by === 'operation' && `Jaeger найден по операции ${link.match_value}. `}
+          {link.match_by === 'trace_id' && `Совпал Jaeger trace id. `}
+          {link.sentry_trace_id &&
+            !link.trace &&
+            'sentry-trace — это идентификатор Sentry, в Jaeger по нему трейса нет. '}
+          {link.attributes && link.attributes.length > 0 && (
+            <span className="text-slate-500">
+              {link.attributes.map((a) => `${a.key}=${a.value}`).join(' · ')}
+            </span>
+          )}
+        </div>
+      )}
       {link?.trace && (
         <div className="space-y-1.5">
           <div className="text-xs text-slate-200">
@@ -137,7 +152,7 @@ export function TraceCorrelation({
       )}
       {logs && logs.entries.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[11px] uppercase tracking-wide text-slate-500">Логи этого trace ID ({logs.entries.length})</div>
+          <div className="text-[11px] uppercase tracking-wide text-slate-500">Связанные логи ({logs.entries.length})</div>
           {logs.entries.slice(0, 8).map((entry, i) => (
             <div key={i} className="text-[11px] font-mono text-slate-400 break-all">
               <span className="text-slate-600 mr-2">{formatTime(entry.timestamp)}</span>
