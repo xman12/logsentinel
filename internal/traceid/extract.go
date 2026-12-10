@@ -12,6 +12,8 @@ var (
 	reSentry    = regexp.MustCompile(`(?i)sentry-trace["'\s:=]+([0-9a-f]{32})-([0-9a-f]{16})(?:-([01]))?`)
 	reSentryBag = regexp.MustCompile(`(?i)sentry-trace[_-]id["'\s:=]+([0-9a-f]{32})\b`)
 	reBaggage   = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])baggage["'\s:=]+([^"\n\\]{1,500})`)
+	// traceId / trace_id as written in logs, including UUID with dashes.
+	reTraceField = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(trace[_-]?id)["'\s:=]+"?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}|[0-9a-f]{16})\b`)
 )
 
 var jaegerLabelKeys = map[string]struct{}{
@@ -24,13 +26,14 @@ var jaegerLabelKeys = map[string]struct{}{
 
 var serviceLabelKeys = []string{"service", "service_name", "app", "container", "app_name", "job"}
 
-var requestKeys = []string{"x-request-id", "request_id", "request-id", "request.id"}
+var requestKeys = []string{"requestId", "request_id", "request-id", "request.id", "x-request-id"}
 var correlationKeys = []string{"x-correlation-id", "correlation_id", "correlation-id", "correlation.id"}
 
 // Hint is everything we can use to connect a log line with a Jaeger trace.
 // Sentry-trace is kept separate: that id belongs to Sentry and is not a Jaeger trace id.
 type Hint struct {
 	JaegerIDs     []string
+	TraceIDRaw    string // value as it appears in the log, used to find sibling lines
 	SentryTraceID string
 	SentrySpanID  string
 	Service       string
@@ -102,6 +105,10 @@ func Parse(line string, labels map[string]string) Hint {
 			}
 		}
 	}
+	if raw, norm := traceField(line, labels); norm != "" && !isSentryID(norm, sentryIDs) {
+		hint.TraceIDRaw = raw
+		hint.JaegerIDs = prependID(hint.JaegerIDs, norm)
+	}
 	if len(hint.JaegerIDs) > 3 {
 		hint.JaegerIDs = hint.JaegerIDs[:3]
 	}
@@ -113,6 +120,9 @@ func Parse(line string, labels map[string]string) Hint {
 	hint.Service = firstField(line, labels, serviceLabelKeys)
 	parseBaggage(line, &hint)
 
+	if hint.TraceIDRaw != "" {
+		hint.Attributes = append(hint.Attributes, Attribute{Key: "traceId", Value: hint.TraceIDRaw})
+	}
 	if hint.SentryTraceID != "" {
 		hint.Attributes = append(hint.Attributes, Attribute{Key: "sentry-trace", Value: hint.SentryTraceID})
 	}
@@ -129,6 +139,68 @@ func Parse(line string, labels map[string]string) Hint {
 		hint.Attributes = append(hint.Attributes, Attribute{Key: "service", Value: hint.Service})
 	}
 	return hint
+}
+
+func traceField(line string, labels map[string]string) (raw, normalized string) {
+	for _, key := range []string{"traceId", "trace_id", "trace-id"} {
+		if v := fieldInLabels(labels, key); v != "" && !strings.Contains(strings.ToLower(key), "sentry") {
+			if norm, ok := normalizeTraceValue(v); ok {
+				return v, norm
+			}
+		}
+	}
+	for _, loc := range reTraceField.FindAllStringSubmatchIndex(line, 6) {
+		if len(loc) < 6 {
+			continue
+		}
+		key := line[loc[2]:loc[3]]
+		if strings.Contains(strings.ToLower(prefix(line, loc[2])), "sentry") {
+			continue
+		}
+		_ = key
+		raw = line[loc[4]:loc[5]]
+		if norm, ok := normalizeTraceValue(raw); ok {
+			return raw, norm
+		}
+	}
+	return "", ""
+}
+
+func prefix(s string, end int) string {
+	start := end - 16
+	if start < 0 {
+		start = 0
+	}
+	return s[start:end]
+}
+
+func normalizeTraceValue(v string) (string, bool) {
+	compact := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(v), "-", ""))
+	if len(compact) != 16 && len(compact) != 32 {
+		return "", false
+	}
+	for _, c := range compact {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return "", false
+		}
+	}
+	return compact, true
+}
+
+func isSentryID(id string, sentryIDs map[string]struct{}) bool {
+	_, ok := sentryIDs[id]
+	return ok
+}
+
+func prependID(ids []string, id string) []string {
+	out := []string{id}
+	for _, existing := range ids {
+		if existing == id {
+			continue
+		}
+		out = append(out, existing)
+	}
+	return out
 }
 
 func parseBaggage(line string, hint *Hint) {

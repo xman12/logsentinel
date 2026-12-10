@@ -28,3 +28,31 @@ func TestParseSeparatesSentryFromJaeger(t *testing.T) {
 		t.Fatal("Extract leaked sentry trace id")
 	}
 }
+
+func TestParseTraceIDCamelCaseUUID(t *testing.T) {
+	line := `{"level":"error","requestId":"req-1","traceId":"8f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8","sentry-trace":"771a43a4192642f0b136d5159c501700-7c0c632658054d90-1"}`
+	hint := Parse(line, map[string]string{"app": "billing"})
+	if hint.TraceIDRaw != "8f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8" {
+		t.Fatalf("raw: %#v", hint)
+	}
+	if len(hint.JaegerIDs) == 0 || hint.JaegerIDs[0] != "8f3c1a2b4d5e6f708192a3b4c5d6e7f8" {
+		t.Fatalf("normalized jaeger id: %#v", hint.JaegerIDs)
+	}
+	if hint.SentryTraceID == hint.JaegerIDs[0] {
+		t.Fatal("sentry id used as jaeger id")
+	}
+}
+
+func TestParseRequestIDCamelCase(t *testing.T) {
+	line := `{"level":"error","requestId":"8f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8","msg":"timeout","sentry-trace":"771a43a4192642f0b136d5159c501700-7c0c632658054d90-1"}`
+	hint := Parse(line, map[string]string{"app": "billing"})
+	if hint.RequestID != "8f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8" {
+		t.Fatalf("requestId: %#v", hint)
+	}
+	if hint.Service != "billing" {
+		t.Fatalf("service: %q", hint.Service)
+	}
+	if hint.SentryTraceID != "771a43a4192642f0b136d5159c501700" {
+		t.Fatalf("sentry: %#v", hint)
+	}
+}

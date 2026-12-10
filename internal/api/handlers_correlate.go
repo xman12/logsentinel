@@ -144,7 +144,7 @@ func (s *Server) attachJaegerTrace(ctx context.Context, client *grafana.Client, 
 	}
 	var attempts []attempt
 	if hint.RequestID != "" {
-		for _, key := range []string{"request_id", "request.id", "http.request_id"} {
+		for _, key := range []string{"requestId", "request_id", "request.id", "http.request_id"} {
 			attempts = append(attempts, attempt{
 				tags: key + "=" + hint.RequestID, matchBy: "tag", matchVal: key + "=" + hint.RequestID,
 			})
@@ -199,17 +199,20 @@ func correlationAttrs(hint traceid.Hint) []model.CorrelationAttribute {
 }
 
 func logNeedle(hint traceid.Hint, jaegerID string) string {
-	if hint.RequestID != "" {
-		return hint.RequestID
-	}
-	if hint.CorrelationID != "" {
-		return hint.CorrelationID
+	if hint.TraceIDRaw != "" {
+		return hint.TraceIDRaw
 	}
 	if jaegerID != "" {
 		return jaegerID
 	}
 	if len(hint.JaegerIDs) > 0 {
 		return hint.JaegerIDs[0]
+	}
+	if hint.RequestID != "" {
+		return hint.RequestID
+	}
+	if hint.CorrelationID != "" {
+		return hint.CorrelationID
 	}
 	if hint.SentryTraceID != "" {
 		return hint.SentryTraceID
