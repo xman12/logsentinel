@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
   Database,
+  Pencil,
   Plus,
   Server,
   Trash2,
@@ -42,6 +43,8 @@ export function ConnectionsPage() {
   const [lScrubPii, setLScrubPii] = useState(false);
   const [lTest, setLTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const [lBusy, setLBusy] = useState(false);
+  const [editingLLM, setEditingLLM] = useState<LLMProfile | null>(null);
+  const llmFormRef = useRef<HTMLFormElement>(null);
 
   const [savedTestMsg, setSavedTestMsg] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
@@ -156,17 +159,47 @@ export function ConnectionsPage() {
     }
   };
 
+  const resetLLMForm = () => {
+    setEditingLLM(null);
+    setLName('');
+    setLProvider('openai_compat');
+    setLLocal(true);
+    setLBaseUrl('http://localhost:11434/v1');
+    setLModel('qwen2.5-coder:14b');
+    setLApiKey('');
+    setLUseTools(true);
+    setLScrubPii(false);
+    setLTest(null);
+  };
+
+  const startEditLLM = (profile: LLMProfile) => {
+    setEditingLLM(profile);
+    setLName(profile.name);
+    setLProvider(profile.provider_type);
+    setLLocal(profile.is_local);
+    setLBaseUrl(profile.base_url);
+    setLModel(profile.model);
+    setLApiKey('');
+    setLUseTools(profile.use_tools);
+    setLScrubPii(profile.scrub_pii);
+    setLTest(null);
+    llmFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const testLLMForm = async () => {
     setLBusy(true);
     setLTest(null);
     try {
-      const res = await api.testLLMDirect({
-        provider_type: lProvider,
-        is_local: lLocal,
-        base_url: lBaseUrl,
-        model: lModel,
-        api_key: lApiKey,
-      });
+      const res =
+        editingLLM && !lApiKey.trim()
+          ? await api.testLLMSaved(editingLLM.id)
+          : await api.testLLMDirect({
+              provider_type: lProvider,
+              is_local: lLocal,
+              base_url: lBaseUrl,
+              model: lModel,
+              api_key: lApiKey,
+            });
       if (res.ok) {
         setLTest({ ok: true, msg: `Успешно! Ответ модели: "${res.reply}"` });
       } else {
@@ -179,11 +212,11 @@ export function ConnectionsPage() {
     }
   };
 
-  const createLLM = async (e: React.FormEvent) => {
+  const saveLLM = async (e: React.FormEvent) => {
     e.preventDefault();
     setLBusy(true);
     try {
-      await api.createLLMProfile({
+      const body = {
         name: lName,
         provider_type: lProvider,
         is_local: lLocal,
@@ -192,13 +225,19 @@ export function ConnectionsPage() {
         api_key: lApiKey,
         use_tools: lUseTools,
         scrub_pii: lScrubPii,
-        temperature: 0.1,
-        max_tokens: 2048,
-        timeout_sec: 120,
-      });
-      setLName('');
-      setLApiKey('');
-      setLTest(null);
+        temperature: editingLLM?.temperature ?? 0.1,
+        max_tokens: editingLLM?.max_tokens || 2048,
+        timeout_sec: editingLLM?.timeout_sec || 120,
+      };
+      if (editingLLM) {
+        await api.updateLLMProfile(editingLLM.id, body);
+        resetLLMForm();
+      } else {
+        await api.createLLMProfile(body);
+        setLName('');
+        setLApiKey('');
+        setLTest(null);
+      }
       await load();
     } catch (err) {
       setLTest({ ok: false, msg: (err as Error).message });
@@ -402,10 +441,10 @@ export function ConnectionsPage() {
 
       {/* LLM Section */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-slate-800">
-        <form onSubmit={createLLM} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+        <form ref={llmFormRef} onSubmit={saveLLM} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
-              <Cpu className="w-5 h-5 text-indigo-400" /> Новый профиль LLM
+              <Cpu className="w-5 h-5 text-indigo-400" /> {editingLLM ? `Изменение: ${editingLLM.name}` : 'Новый профиль LLM'}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {(
@@ -484,9 +523,20 @@ export function ConnectionsPage() {
               type="password"
               value={lApiKey}
               onChange={(e) => setLApiKey(e.target.value)}
-              placeholder={lLocal ? 'Оставьте пустым для Ollama' : 'sk-...'}
+              placeholder={
+                editingLLM?.has_api_key
+                  ? 'Оставьте пустым, чтобы не менять ключ'
+                  : lLocal
+                    ? 'Оставьте пустым для Ollama'
+                    : 'sk-...'
+              }
               className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
             />
+            {editingLLM?.has_api_key && !lApiKey && (
+              <p className="text-[11px] text-slate-500 mt-1">
+                Пустое поле не меняет сохранённый ключ. Проверка без нового ключа идёт по уже сохранённому профилю.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-4 text-xs text-slate-300">
@@ -535,8 +585,18 @@ export function ConnectionsPage() {
               disabled={lBusy}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
             >
-              <Plus className="w-4 h-4" /> Сохранить профиль
+              {editingLLM ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              {editingLLM ? 'Сохранить изменения' : 'Сохранить профиль'}
             </button>
+            {editingLLM && (
+              <button
+                type="button"
+                onClick={resetLLMForm}
+                className="px-3 py-2 rounded-lg text-sm text-slate-300 hover:text-white"
+              >
+                Отмена
+              </button>
+            )}
           </div>
         </form>
 
@@ -548,7 +608,12 @@ export function ConnectionsPage() {
             </div>
           ) : (
             llms.map((p) => (
-              <div key={p.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+              <div
+                key={p.id}
+                className={`p-4 rounded-xl bg-slate-900 border space-y-2 ${
+                  editingLLM?.id === p.id ? 'border-indigo-500/60' : 'border-slate-800'
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
@@ -578,6 +643,12 @@ export function ConnectionsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => startEditLLM(p)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Изменить
+                    </button>
                     <button
                       onClick={async () => {
                         const r = await api.testLLMSaved(p.id);
