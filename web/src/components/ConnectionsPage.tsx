@@ -58,7 +58,7 @@ export function ConnectionsPage() {
     load();
   }, []);
 
-  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'openrouter' | 'anthropic') => {
+  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
     setLTest(null);
     if (preset === 'ollama') {
       setLName('Local Ollama');
@@ -84,6 +84,38 @@ export function ConnectionsPage() {
       setLLocal(false);
       setLBaseUrl('https://api.openai.com/v1');
       setLModel('gpt-4o-mini');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'codex') {
+      setLName('OpenAI Codex');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://api.openai.com/v1');
+      setLModel('gpt-5.3-codex');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'gemini') {
+      setLName('Google Gemini');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://generativelanguage.googleapis.com/v1beta/openai');
+      setLModel('gemini-2.5-flash');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'deepseek') {
+      setLName('DeepSeek');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://api.deepseek.com/v1');
+      setLModel('deepseek-chat');
+      setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'grok') {
+      setLName('xAI Grok');
+      setLProvider('openai_compat');
+      setLLocal(false);
+      setLBaseUrl('https://api.x.ai/v1');
+      setLModel('grok-3');
       setLUseTools(true);
       setLScrubPii(true);
     } else if (preset === 'openrouter') {
@@ -449,9 +481,13 @@ export function ConnectionsPage() {
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  ['ollama', 'Ollama (Local)'],
+                  ['ollama', 'Ollama'],
                   ['vllm', 'vLLM / LM Studio'],
                   ['openai', 'OpenAI'],
+                  ['codex', 'Codex'],
+                  ['gemini', 'Gemini'],
+                  ['deepseek', 'DeepSeek'],
+                  ['grok', 'Grok'],
                   ['openrouter', 'OpenRouter'],
                   ['anthropic', 'Claude'],
                 ] as const
@@ -467,6 +503,9 @@ export function ConnectionsPage() {
               ))}
             </div>
           </div>
+          <p className="text-[11px] text-slate-500">
+            Пресет только заполняет поля. Модель и Base URL можно заменить на любые — так сохраняется Codex, Gemini, DeepSeek, Grok или свой сервер.
+          </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

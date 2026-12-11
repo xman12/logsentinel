@@ -1,5 +1,17 @@
-import { useState } from 'react';
-import { Activity, BarChart3, Coins, FlaskConical, FolderGit2, Plug, Search, ShieldAlert, Waypoints } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Coins,
+  FlaskConical,
+  FolderGit2,
+  Plug,
+  Search,
+  ShieldAlert,
+  Volume2,
+  VolumeX,
+  Waypoints,
+} from 'lucide-react';
 import { IncidentsPage } from './components/IncidentsPage';
 import { MetricsPage } from './components/MetricsPage';
 import { ProjectsPage } from './components/ProjectsPage';
@@ -8,11 +20,17 @@ import { PlaygroundPage } from './components/PlaygroundPage';
 import { UsagePage } from './components/UsagePage';
 import { LogSearchPage } from './components/LogSearchPage';
 import { TracesPage } from './components/TracesPage';
+import { useIncidentAlerts } from './incidentAlerts';
 
 type Tab = 'incidents' | 'search' | 'traces' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
+  const alerts = useIncidentAlerts();
+
+  useEffect(() => {
+    if (tab === 'incidents') alerts.acknowledge();
+  }, [tab, alerts.unseen, alerts.acknowledge]);
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'incidents', label: 'Инциденты', icon: <ShieldAlert className="w-4 h-4" /> },
@@ -42,25 +60,59 @@ export function App() {
         <nav className="flex md:flex-col gap-1 overflow-x-auto">
           {navItems.map((item) => {
             const active = tab === item.id;
+            const alerting = item.id === 'incidents' && alerts.unseen > 0 && !active;
             return (
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition whitespace-nowrap ${
-                  active
-                    ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border border-transparent'
+                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition whitespace-nowrap border ${
+                  alerting
+                    ? 'incident-nav-alert text-red-100'
+                    : active
+                      ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/30'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 border-transparent'
                 }`}
+                style={
+                  alerting
+                    ? ({
+                        '--alert-bg': alerts.hasCritical ? 'rgba(239, 68, 68, 0.28)' : 'rgba(249, 115, 22, 0.28)',
+                        '--alert-ring': alerts.hasCritical ? 'rgba(239, 68, 68, 0.9)' : 'rgba(249, 115, 22, 0.9)',
+                      } as React.CSSProperties)
+                    : undefined
+                }
               >
                 {item.icon}
                 {item.label}
+                {alerting && (
+                  <span className="ml-auto min-w-5 h-5 px-1 rounded-full bg-red-500 text-[10px] font-bold text-white inline-flex items-center justify-center">
+                    {alerts.unseen > 9 ? '9+' : alerts.unseen}
+                  </span>
+                )}
               </button>
             );
           })}
         </nav>
 
-        <div className="mt-auto hidden md:block px-2 text-[11px] text-slate-500 leading-relaxed">
-          Go + SQLite • Поддержка локальных (Ollama/vLLM) и внешних LLM
+        <div className="mt-auto px-2 flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={alerts.toggleSound}
+            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-left border transition ${
+              alerts.soundOn
+                ? 'border-slate-700 text-slate-200 hover:bg-slate-800/70'
+                : 'border-slate-800 text-slate-500 hover:text-slate-300'
+            }`}
+            title="Звук для новых инцидентов critical и high. Вкладка браузера мигает, пока она не активна."
+          >
+            {alerts.soundOn ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+            <span>
+              <span className="block text-xs font-medium">{alerts.soundOn ? 'Звук включён' : 'Звук выключен'}</span>
+              <span className="block text-[10px] text-slate-500">critical и high</span>
+            </span>
+          </button>
+          <div className="hidden md:block text-[11px] text-slate-500 leading-relaxed">
+            Go + SQLite • Поддержка локальных (Ollama/vLLM) и внешних LLM
+          </div>
         </div>
       </aside>
 

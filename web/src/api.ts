@@ -20,8 +20,9 @@ import type {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
   if (res.status === 204) {
     return undefined as T;
@@ -255,10 +256,11 @@ export const api = {
     severity?: string;
     needs_action?: string;
     search?: string;
+    limit?: number;
   }) => {
     const sp = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
-      if (v) sp.set(k, v);
+      if (v) sp.set(k, String(v));
     });
     const qs = sp.toString();
     return request<Incident[]>(`/api/incidents${qs ? `?${qs}` : ''}`);

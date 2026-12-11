@@ -5,3 +5,27 @@
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   }
 }
+
+@keyframes logsentinel-tab-pulse {
+  0%,
+  100% {
+    background-color: var(--alert-bg, rgba(239, 68, 68, 0.28));
+    box-shadow: inset 0 0 0 1px var(--alert-ring, rgba(239, 68, 68, 0.85));
+  }
+  50% {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+.incident-nav-alert {
+  animation: logsentinel-tab-pulse 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .incident-nav-alert {
+    animation: none;
+    background-color: var(--alert-bg, rgba(239, 68, 68, 0.28));
+    box-shadow: inset 0 0 0 1px var(--alert-ring, rgba(239, 68, 68, 0.85));
+  }
+}

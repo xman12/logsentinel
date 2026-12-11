@@ -97,6 +97,9 @@ type oaiChatResp struct {
 }
 
 func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	if usesResponsesAPI(p.model) {
+		return p.chatResponses(ctx, req)
+	}
 	msgs := make([]oaiMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		om := oaiMessage{
