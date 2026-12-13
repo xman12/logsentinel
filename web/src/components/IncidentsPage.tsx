@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardCopy,
   Eraser,
   RefreshCw,
   Search,
@@ -10,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
+import { copyIncidentTask } from '../incidentTask';
 import type { Incident, IncidentStats, Project } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
 import { IncidentDetailModal } from './IncidentDetailModal';
@@ -39,6 +42,7 @@ export function IncidentsPage() {
   const [severity, setSeverity] = useState('');
   const [needsAction, setNeedsAction] = useState('');
   const [search, setSearch] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
   const clearMenuRef = useRef<HTMLDivElement>(null);
@@ -179,6 +183,16 @@ export function IncidentsPage() {
       { ids: Array.from(selectedIds) },
       `Удалить выбранные инциденты (${selectedIds.size})?\n\nЕсли ошибка снова появится в Loki, она будет проанализирована заново.`
     );
+  };
+
+  const copyTask = async (incident: Incident) => {
+    const ok = await copyIncidentTask(incident);
+    if (!ok) {
+      alert('Не удалось скопировать. Разрешите доступ к буферу обмена и повторите.');
+      return;
+    }
+    setCopiedId(incident.id);
+    window.setTimeout(() => setCopiedId((id) => (id === incident.id ? null : id)), 2000);
   };
 
   const hasActiveFilters = Boolean(projectId || status || severity || needsAction || search);
@@ -489,6 +503,15 @@ export function IncidentsPage() {
                 <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">
                   {inc.raw_log}
                 </div>
+              </button>
+              <button
+                type="button"
+                title="Скопировать подробности в задачу"
+                onClick={() => void copyTask(inc)}
+                className="self-start shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-950 border border-slate-700 hover:text-white hover:border-slate-500"
+              >
+                {copiedId === inc.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
+                {copiedId === inc.id ? 'Скопировано' : 'В задачу'}
               </button>
             </div>
           ))}

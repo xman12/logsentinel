@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ClipboardCopy,
   Code2,
   ExternalLink,
   EyeOff,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { copyIncidentTask } from '../incidentTask';
 import type { Incident, IncidentStatus } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
 import { MetricChart } from './MetricChart';
@@ -28,6 +31,18 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [showSteps, setShowSteps] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const copyTask = async () => {
+    setErr('');
+    const ok = await copyIncidentTask(incident);
+    if (!ok) {
+      setErr('Не удалось скопировать. Разрешите доступ к буферу обмена и повторите.');
+      return;
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
+  };
 
   const changeStatus = async (status: IncidentStatus) => {
     setBusy(true);
@@ -183,6 +198,14 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /> Переанализировать
+            </button>
+            <button
+              type="button"
+              onClick={() => void copyTask()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+            >
+              {copied ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
+              {copied ? 'Скопировано' : 'Скопировать в задачу'}
             </button>
             <button
               disabled={busy}

@@ -19,15 +19,20 @@ export function SeverityBadge({ severity }: { severity: IncidentSeverity }) {
   );
 }
 
+const STATUS_LABELS: Record<IncidentStatus, { cls: string; label: string }> = {
+  open: { cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40', label: 'Открыт' },
+  analyzing: { cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40 animate-pulse', label: 'Анализ...' },
+  resolved: { cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', label: 'Решён' },
+  ignored: { cls: 'bg-slate-700/60 text-slate-400 border-slate-600/50', label: 'Игнор' },
+  error: { cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40', label: 'Ошибка анализа' },
+};
+
+export function statusText(status: IncidentStatus): string {
+  return STATUS_LABELS[status]?.label || status;
+}
+
 export function StatusBadge({ status }: { status: IncidentStatus }) {
-  const map: Record<IncidentStatus, { cls: string; label: string }> = {
-    open: { cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40', label: 'Открыт' },
-    analyzing: { cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40 animate-pulse', label: 'Анализ...' },
-    resolved: { cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', label: 'Решён' },
-    ignored: { cls: 'bg-slate-700/60 text-slate-400 border-slate-600/50', label: 'Игнор' },
-    error: { cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40', label: 'Ошибка анализа' },
-  };
-  const cfg = map[status] || map.open;
+  const cfg = STATUS_LABELS[status] || STATUS_LABELS.open;
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border ${cfg.cls}`}>
       {cfg.label}
@@ -35,18 +40,23 @@ export function StatusBadge({ status }: { status: IncidentStatus }) {
   );
 }
 
+const CATEGORY_LABELS: Record<string, string> = {
+  code_bug: 'Баг в коде',
+  external_dependency: 'Внешняя зависимость',
+  client_error: 'Клиентская ошибка',
+  infrastructure: 'Инфраструктура',
+  config: 'Конфигурация',
+  unknown: 'Не определено',
+};
+
+export function categoryText(category: string): string {
+  return CATEGORY_LABELS[category] || category || 'Не определено';
+}
+
 export function CategoryLabel({ category }: { category: string }) {
-  const labels: Record<string, string> = {
-    code_bug: 'Баг в коде',
-    external_dependency: 'Внешняя зависимость',
-    client_error: 'Клиентская ошибка',
-    infrastructure: 'Инфраструктура',
-    config: 'Конфигурация',
-    unknown: 'Не определено',
-  };
   return (
     <span className="inline-flex items-center px-2 py-0.5 rounded text-xs bg-slate-800 text-slate-300 border border-slate-700">
-      {labels[category] || category}
+      {categoryText(category)}
     </span>
   );
 }

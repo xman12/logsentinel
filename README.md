@@ -21,6 +21,42 @@ Grafana (Loki logs + Prometheus graphs)
 
 ---
 
+## Интерфейс
+
+Лента инцидентов: severity, нужна ли реакция, проект и исходный лог.
+
+![Лента инцидентов](docs/screenshots/incidents.png)
+
+Разбор инцидента: причина, что сделать и место в коде.
+
+![Разбор инцидента](docs/screenshots/incident-detail.png)
+
+Поиск строк в Loki по проекту, channel и дате. У строки с `traceId` есть переход в трейс.
+
+![Поиск логов](docs/screenshots/log-search.png)
+
+Трейс Jaeger: где сломалось, дерево span и длительность.
+
+![Трейсы Jaeger](docs/screenshots/traces.png)
+
+Графики Prometheus: импорт панелей дашборда и детекторы spike / trend / threshold.
+
+![Графики и метрики](docs/screenshots/metrics.png)
+
+Проект связывает LogQL, источник кода и профиль LLM.
+
+![Проекты](docs/screenshots/projects.png)
+
+Подключения Grafana и профили LLM, включая локальные и облачные пресеты.
+
+![Подключения](docs/screenshots/connections.png)
+
+Расход токенов по дням, проектам и моделям.
+
+![Расход токенов](docs/screenshots/usage.png)
+
+---
+
 ## Возможности
 
 * **Логи из Grafana Loki:**
