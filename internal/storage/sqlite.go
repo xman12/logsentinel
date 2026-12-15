@@ -132,6 +132,8 @@ CREATE TABLE IF NOT EXISTS incidents (
 	analyzed_at DATETIME,
 	analysis_error TEXT NOT NULL DEFAULT '',
 	llm_model_used TEXT NOT NULL DEFAULT '',
+	tracker_issue_key TEXT NOT NULL DEFAULT '',
+	tracker_issue_url TEXT NOT NULL DEFAULT '',
 	created_at DATETIME NOT NULL,
 	updated_at DATETIME NOT NULL,
 	UNIQUE(project_id, fingerprint),
@@ -172,6 +174,8 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE incidents ADD COLUMN llm_total_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE incidents ADD COLUMN llm_calls INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE incidents ADD COLUMN llm_tokens_estimated INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE incidents ADD COLUMN tracker_issue_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN tracker_issue_url TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -231,6 +235,23 @@ CREATE TABLE IF NOT EXISTS metric_monitors (
 CREATE INDEX IF NOT EXISTS idx_metric_monitors_project ON metric_monitors(project_id);
 `
 	if _, err := s.db.Exec(monitorsSchema); err != nil {
+		return err
+	}
+
+	trackerSchema := `
+CREATE TABLE IF NOT EXISTS tracker_connections (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	oauth_token_enc TEXT NOT NULL DEFAULT '',
+	org_id TEXT NOT NULL,
+	org_kind TEXT NOT NULL DEFAULT '360',
+	queue_key TEXT NOT NULL,
+	issue_type TEXT NOT NULL DEFAULT 'task',
+	base_url TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL
+);`
+	if _, err := s.db.Exec(trackerSchema); err != nil {
 		return err
 	}
 	return nil
@@ -735,6 +756,7 @@ const incidentSelectCols = `
 		       i.analysis_error, i.llm_model_used,
 		       COALESCE(i.llm_prompt_tokens, 0), COALESCE(i.llm_completion_tokens, 0), COALESCE(i.llm_total_tokens, 0),
 		       COALESCE(i.llm_calls, 0), COALESCE(i.llm_tokens_estimated, 0),
+		       COALESCE(i.tracker_issue_key, ''), COALESCE(i.tracker_issue_url, ''),
 		       i.created_at, i.updated_at
 		FROM incidents i
 		LEFT JOIN projects p ON p.id = i.project_id`
@@ -1071,6 +1093,7 @@ func scanIncident(row scanner) (model.Incident, error) {
 		&metricJSON, &labelsJSON, &inc.Occurrences, &inc.FirstSeenAt, &inc.LastSeenAt, &analyzedAt,
 		&inc.AnalysisError, &inc.LLMModelUsed,
 		&inc.LLMPromptTokens, &inc.LLMCompletionTokens, &inc.LLMTotalTokens, &inc.LLMCalls, &tokensEstimated,
+		&inc.TrackerIssueKey, &inc.TrackerIssueURL,
 		&inc.CreatedAt, &inc.UpdatedAt,
 	)
 	if err != nil {

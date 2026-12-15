@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  ListPlus,
   Pencil,
   Plus,
   Server,
@@ -16,11 +17,15 @@ import type {
   LLMProfile,
   LLMProviderType,
   LokiDatasource,
+  TrackerConnection,
+  TrackerOrgKind,
+  TrackerQueue,
 } from '../types';
 
 export function ConnectionsPage() {
   const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
   const [llms, setLlms] = useState<LLMProfile[]>([]);
+  const [trackers, setTrackers] = useState<TrackerConnection[]>([]);
 
   // Grafana form
   const [gName, setGName] = useState('');
@@ -48,10 +53,22 @@ export function ConnectionsPage() {
 
   const [savedTestMsg, setSavedTestMsg] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
+  const [tName, setTName] = useState('');
+  const [tToken, setTToken] = useState('');
+  const [tOrgID, setTOrgID] = useState('');
+  const [tOrgKind, setTOrgKind] = useState<TrackerOrgKind>('360');
+  const [tQueue, setTQueue] = useState('');
+  const [tIssueType, setTIssueType] = useState('task');
+  const [tQueues, setTQueues] = useState<TrackerQueue[]>([]);
+  const [tTest, setTTest] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [tBusy, setTBusy] = useState(false);
+  const [editingTracker, setEditingTracker] = useState<TrackerConnection | null>(null);
+
   const load = async () => {
-    const [g, l] = await Promise.all([api.listGrafana(), api.listLLMProfiles()]);
+    const [g, l, t] = await Promise.all([api.listGrafana(), api.listLLMProfiles(), api.listTracker()]);
     setGrafanas(g);
     setLlms(l);
+    setTrackers(t);
   };
 
   useEffect(() => {
@@ -281,7 +298,7 @@ export function ConnectionsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-slate-100">Подключения (Grafana & LLM)</h1>
+        <h1 className="text-2xl font-bold text-slate-100">Подключения (Grafana, LLM и Трекер)</h1>
         <p className="text-sm text-slate-400 mt-0.5">
           Токены и API-ключи шифруются локально (AES-256-GCM) перед сохранением в SQLite
         </p>
@@ -724,7 +741,322 @@ export function ConnectionsPage() {
           )}
         </div>
       </section>
+
+      <TrackerSection
+        connections={trackers}
+        name={tName}
+        token={tToken}
+        orgID={tOrgID}
+        orgKind={tOrgKind}
+        queue={tQueue}
+        issueType={tIssueType}
+        queues={tQueues}
+        test={tTest}
+        busy={tBusy}
+        editing={editingTracker}
+        savedTestMsg={savedTestMsg}
+        onName={setTName}
+        onToken={setTToken}
+        onOrgID={setTOrgID}
+        onOrgKind={setTOrgKind}
+        onQueue={setTQueue}
+        onIssueType={setTIssueType}
+        onTest={async () => {
+          setTBusy(true);
+          setTTest(null);
+          try {
+            const result =
+              editingTracker && !tToken.trim()
+                ? await api.testTrackerSaved(editingTracker.id)
+                : await api.testTrackerDirect({
+                    oauth_token: tToken,
+                    org_id: tOrgID,
+                    org_kind: tOrgKind,
+                    base_url: editingTracker?.base_url,
+                  });
+            setTQueues(result.queues || []);
+            if (result.ok && !tQueue && result.queues?.[0]) {
+              setTQueue(result.queues[0].key);
+            }
+            setTTest({
+              ok: result.ok,
+              msg: result.ok
+                ? `Доступ есть${result.display ? `: ${result.display}` : ''}${
+                    result.queues?.length ? `. Очередей: ${result.queues.length}` : ''
+                  }`
+                : result.error || 'Ошибка',
+            });
+          } catch (err) {
+            setTTest({ ok: false, msg: (err as Error).message });
+          } finally {
+            setTBusy(false);
+          }
+        }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setTBusy(true);
+          setTTest(null);
+          const body = {
+            name: tName,
+            oauth_token: tToken,
+            org_id: tOrgID,
+            org_kind: tOrgKind,
+            queue: tQueue,
+            issue_type: tIssueType || 'task',
+          };
+          try {
+            if (editingTracker) {
+              await api.updateTracker(editingTracker.id, body);
+            } else {
+              await api.createTracker(body);
+            }
+            setEditingTracker(null);
+            setTName('');
+            setTToken('');
+            setTOrgID('');
+            setTOrgKind('360');
+            setTQueue('');
+            setTIssueType('task');
+            setTQueues([]);
+            setTTest(null);
+            await load();
+          } catch (err) {
+            setTTest({ ok: false, msg: (err as Error).message });
+          } finally {
+            setTBusy(false);
+          }
+        }}
+        onEdit={(conn) => {
+          setEditingTracker(conn);
+          setTName(conn.name);
+          setTToken('');
+          setTOrgID(conn.org_id);
+          setTOrgKind(conn.org_kind || '360');
+          setTQueue(conn.queue);
+          setTIssueType(conn.issue_type || 'task');
+          setTQueues([]);
+          setTTest(null);
+        }}
+        onCancelEdit={() => {
+          setEditingTracker(null);
+          setTName('');
+          setTToken('');
+          setTOrgID('');
+          setTOrgKind('360');
+          setTQueue('');
+          setTIssueType('task');
+          setTQueues([]);
+          setTTest(null);
+        }}
+        onDelete={async (id) => {
+          if (!confirm('Удалить подключение Яндекс Трекера?')) return;
+          try {
+            await api.deleteTracker(id);
+            if (editingTracker?.id === id) {
+              setEditingTracker(null);
+            }
+            await load();
+          } catch (err) {
+            alert((err as Error).message);
+          }
+        }}
+        onSavedTest={async (id) => {
+          const result = await api.testTrackerSaved(id);
+          setSavedTestMsg((prev) => ({
+            ...prev,
+            [id]: {
+              ok: result.ok,
+              msg: result.ok
+                ? `OK${result.display ? ` (${result.display})` : ''}`
+                : result.error || 'Ошибка',
+            },
+          }));
+        }}
+      />
     </div>
+  );
+}
+
+function TrackerSection(props: {
+  connections: TrackerConnection[];
+  name: string;
+  token: string;
+  orgID: string;
+  orgKind: TrackerOrgKind;
+  queue: string;
+  issueType: string;
+  queues: TrackerQueue[];
+  test: { ok: boolean; msg: string } | null;
+  busy: boolean;
+  editing: TrackerConnection | null;
+  savedTestMsg: Record<string, { ok: boolean; msg: string }>;
+  onName: (value: string) => void;
+  onToken: (value: string) => void;
+  onOrgID: (value: string) => void;
+  onOrgKind: (value: TrackerOrgKind) => void;
+  onQueue: (value: string) => void;
+  onIssueType: (value: string) => void;
+  onTest: () => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onEdit: (conn: TrackerConnection) => void;
+  onCancelEdit: () => void;
+  onDelete: (id: string) => void;
+  onSavedTest: (id: string) => void;
+}) {
+  return (
+    <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-slate-800">
+      <form onSubmit={props.onSubmit} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+        <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
+          <ListPlus className="w-5 h-5 text-amber-400" />
+          {props.editing ? `Изменение: ${props.editing.name}` : 'Яндекс Трекер'}
+        </div>
+        <p className="text-xs text-slate-500">
+          OAuth-токен с правом tracker:write. ID организации берётся в настройках Трекера. Для Yandex Cloud
+          выберите Cloud — иначе запрос уйдёт с заголовком X-Org-ID.
+        </p>
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Название</label>
+            <input
+              required
+              value={props.name}
+              onChange={(e) => props.onName(e.target.value)}
+              placeholder="Трекер команды"
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">OAuth-токен</label>
+            <input
+              type="password"
+              required={!props.editing?.has_token}
+              value={props.token}
+              onChange={(e) => props.onToken(e.target.value)}
+              placeholder={props.editing?.has_token ? 'Пусто — оставить сохранённый токен' : 'y0_...'}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">ID организации</label>
+              <input
+                required
+                value={props.orgID}
+                onChange={(e) => props.onOrgID(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Тип организации</label>
+              <select
+                value={props.orgKind}
+                onChange={(e) => props.onOrgKind(e.target.value as TrackerOrgKind)}
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+              >
+                <option value="360">Яндекс 360</option>
+                <option value="cloud">Yandex Cloud</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Очередь</label>
+              <input
+                required
+                value={props.queue}
+                onChange={(e) => props.onQueue(e.target.value)}
+                placeholder="TREK"
+                list="tracker-queues"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono uppercase"
+              />
+              <datalist id="tracker-queues">
+                {props.queues.map((q) => (
+                  <option key={q.key} value={q.key}>
+                    {q.name}
+                  </option>
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Тип задачи</label>
+              <input
+                value={props.issueType}
+                onChange={(e) => props.onIssueType(e.target.value)}
+                placeholder="task"
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+            </div>
+          </div>
+        </div>
+        {props.test && <TestResultBanner ok={props.test.ok} msg={props.test.msg} />}
+        <div className="flex items-center gap-2">
+          <button
+            type="submit"
+            disabled={props.busy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" /> {props.editing ? 'Сохранить' : 'Добавить'}
+          </button>
+          <button
+            type="button"
+            disabled={props.busy}
+            onClick={props.onTest}
+            className="px-3 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
+          >
+            Проверить
+          </button>
+          {props.editing && (
+            <button type="button" onClick={props.onCancelEdit} className="px-3 py-2 text-sm text-slate-400">
+              Отмена
+            </button>
+          )}
+        </div>
+      </form>
+
+      <div className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-300">Сохранённые Трекеры ({props.connections.length})</h2>
+        {props.connections.length === 0 ? (
+          <p className="text-sm text-slate-500">Подключений пока нет. Без них задачу из инцидента создать нельзя.</p>
+        ) : (
+          props.connections.map((conn) => (
+            <div key={conn.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="font-medium text-slate-100">{conn.name}</div>
+                  <div className="text-xs text-slate-400 mt-1">
+                    Очередь {conn.queue} · тип {conn.issue_type} ·{' '}
+                    {conn.org_kind === 'cloud' ? 'Cloud' : 'Яндекс 360'} · org {conn.org_id}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => props.onEdit(conn)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Изменить
+                  </button>
+                  <button
+                    onClick={() => props.onSavedTest(conn.id)}
+                    className="px-2.5 py-1 rounded text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700"
+                  >
+                    Тест
+                  </button>
+                  <button
+                    onClick={() => props.onDelete(conn.id)}
+                    className="p-1.5 rounded text-rose-400 hover:bg-rose-500/10"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              {props.savedTestMsg[conn.id] && (
+                <TestResultBanner ok={props.savedTestMsg[conn.id].ok} msg={props.savedTestMsg[conn.id].msg} />
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 

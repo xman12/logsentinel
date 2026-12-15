@@ -105,6 +105,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.handleReanalyzeIncident)
 	s.mux.HandleFunc("DELETE /api/incidents/{id}", s.handleDeleteIncident)
 
+	// Yandex Tracker
+	s.mux.HandleFunc("GET /api/tracker-connections", s.handleListTracker)
+	s.mux.HandleFunc("POST /api/tracker-connections", s.handleCreateTracker)
+	s.mux.HandleFunc("PUT /api/tracker-connections/{id}", s.handleUpdateTracker)
+	s.mux.HandleFunc("DELETE /api/tracker-connections/{id}", s.handleDeleteTracker)
+	s.mux.HandleFunc("POST /api/tracker-connections/test", s.handleTestTrackerDirect)
+	s.mux.HandleFunc("POST /api/tracker-connections/{id}/test", s.handleTestTrackerSaved)
+	s.mux.HandleFunc("POST /api/incidents/{id}/tracker", s.handleCreateTrackerIssue)
+
 	// LLM usage / token spend
 	s.mux.HandleFunc("GET /api/usage/stats", s.handleLLMUsageStats)
 

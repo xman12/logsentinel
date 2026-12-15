@@ -1,5 +1,26 @@
 export type GrafanaAuthType = 'token' | 'basic';
 
+export type TrackerOrgKind = '360' | 'cloud';
+
+export interface TrackerConnection {
+  id: string;
+  name: string;
+  oauth_token?: string;
+  has_token: boolean;
+  org_id: string;
+  org_kind: TrackerOrgKind;
+  queue: string;
+  issue_type: string;
+  base_url?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackerQueue {
+  key: string;
+  name: string;
+}
+
 export interface GrafanaConnection {
   id: string;
   name: string;
@@ -285,6 +306,8 @@ export interface Incident {
   llm_total_tokens?: number;
   llm_calls?: number;
   llm_tokens_estimated?: boolean;
+  tracker_issue_key?: string;
+  tracker_issue_url?: string;
   created_at: string;
   updated_at: string;
 }

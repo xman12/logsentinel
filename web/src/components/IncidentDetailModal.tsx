@@ -7,6 +7,7 @@ import {
   Code2,
   ExternalLink,
   EyeOff,
+  ListPlus,
   RefreshCw,
   RotateCcw,
   Terminal,
@@ -32,6 +33,25 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
   const [err, setErr] = useState('');
   const [showSteps, setShowSteps] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const createInTracker = async () => {
+    if (
+      incident.tracker_issue_key &&
+      !confirm(`Уже есть задача ${incident.tracker_issue_key}. Создать ещё одну?`)
+    ) {
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      const updated = await api.createTrackerIssue(incident.id);
+      onUpdated(updated);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const copyTask = async () => {
     setErr('');
@@ -206,6 +226,25 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
             >
               {copied ? <Check className="w-4 h-4" /> : <ClipboardCopy className="w-4 h-4" />}
               {copied ? 'Скопировано' : 'Скопировать в задачу'}
+            </button>
+            {incident.tracker_issue_url && (
+              <a
+                href={incident.tracker_issue_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40"
+              >
+                <ExternalLink className="w-4 h-4" /> {incident.tracker_issue_key || 'Задача в Трекере'}
+              </a>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void createInTracker()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50"
+            >
+              <ListPlus className="w-4 h-4" />
+              {incident.tracker_issue_key ? 'Ещё задача в Трекере' : 'Создать в Трекере'}
             </button>
             <button
               disabled={busy}

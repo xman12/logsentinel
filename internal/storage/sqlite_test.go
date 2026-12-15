@@ -110,6 +110,43 @@ func TestStoreCRUDAndEncryption(t *testing.T) {
 	if stats.NeedsAction != 1 || stats.High != 1 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
+
+	conn, err := store.CreateTrackerConnection(ctx, model.TrackerConnection{
+		Name:       "Яндекс",
+		OAuthToken: "y0_secret",
+		OrgID:      "org-1",
+		OrgKind:    model.TrackerOrgCloud,
+		Queue:      "trek",
+		IssueType:  "bug",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.OAuthToken != "" || !conn.HasToken || conn.Queue != "TREK" {
+		t.Fatalf("create tracker leaked token or skipped normalize: %+v", conn)
+	}
+	got, err := store.GetTrackerConnection(ctx, conn.ID, true)
+	if err != nil || got.OAuthToken != "y0_secret" || got.OrgKind != model.TrackerOrgCloud {
+		t.Fatalf("get tracker: %+v err=%v", got, err)
+	}
+	listed, err := store.ListTrackerConnections(ctx)
+	if err != nil || len(listed) != 1 || listed[0].OAuthToken != "" || !listed[0].HasToken {
+		t.Fatalf("list tracker: %+v err=%v", listed, err)
+	}
+	updated, err := store.UpdateTrackerConnection(ctx, model.TrackerConnection{
+		ID: conn.ID, Name: "Яндекс", OrgID: "org-1", Queue: "TREK", IssueType: "task",
+	})
+	if err != nil || !updated.HasToken {
+		t.Fatalf("update tracker: %+v err=%v", updated, err)
+	}
+	got, err = store.GetTrackerConnection(ctx, conn.ID, true)
+	if err != nil || got.OAuthToken != "y0_secret" || got.IssueType != "task" {
+		t.Fatalf("token was not kept: %+v err=%v", got, err)
+	}
+	linked, err := store.SetIncidentTrackerLink(ctx, inc.ID, "TREK-1", "https://tracker.yandex.ru/TREK-1")
+	if err != nil || linked.TrackerIssueKey != "TREK-1" || linked.TrackerIssueURL != "https://tracker.yandex.ru/TREK-1" {
+		t.Fatalf("link: %+v err=%v", linked, err)
+	}
 }
 
 func TestDeleteAndClearIncidents(t *testing.T) {

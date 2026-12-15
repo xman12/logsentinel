@@ -513,6 +513,17 @@ export function IncidentsPage() {
                 {copiedId === inc.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <ClipboardCopy className="w-3.5 h-3.5" />}
                 {copiedId === inc.id ? 'Скопировано' : 'В задачу'}
               </button>
+              {inc.tracker_issue_url && (
+                <a
+                  href={inc.tracker_issue_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Открыть задачу в Яндекс Трекере"
+                  className="self-start shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-200 bg-slate-950 border border-amber-500/40 hover:border-amber-400"
+                >
+                  {inc.tracker_issue_key || 'Трекер'}
+                </a>
+              )}
             </div>
           ))}
         </div>

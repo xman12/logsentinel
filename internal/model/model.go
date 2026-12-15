@@ -23,6 +23,33 @@ type GrafanaConnection struct {
 	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
+type TrackerOrgKind string
+
+const (
+	TrackerOrg360   TrackerOrgKind = "360"
+	TrackerOrgCloud TrackerOrgKind = "cloud"
+)
+
+// TrackerConnection is a Yandex Tracker account used to open issues from incidents.
+type TrackerConnection struct {
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	OAuthToken string         `json:"oauth_token,omitempty"`
+	HasToken   bool           `json:"has_token"`
+	OrgID      string         `json:"org_id"`
+	OrgKind    TrackerOrgKind `json:"org_kind"`
+	Queue      string         `json:"queue"`
+	IssueType  string         `json:"issue_type"`
+	BaseURL    string         `json:"base_url,omitempty"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+}
+
+type TrackerQueue struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
 type LokiDatasource struct {
 	ID        int    `json:"id"`
 	UID       string `json:"uid"`
@@ -313,6 +340,8 @@ type Incident struct {
 	LLMTotalTokens      int                `json:"llm_total_tokens,omitempty"`
 	LLMCalls            int                `json:"llm_calls,omitempty"`
 	LLMTokensEstimated  bool               `json:"llm_tokens_estimated,omitempty"`
+	TrackerIssueKey     string             `json:"tracker_issue_key,omitempty"`
+	TrackerIssueURL     string             `json:"tracker_issue_url,omitempty"`
 	CreatedAt           time.Time          `json:"created_at"`
 	UpdatedAt           time.Time          `json:"updated_at"`
 }

@@ -16,6 +16,8 @@ import type {
   MetricMonitor,
   Project,
   ScanRun,
+  TrackerConnection,
+  TrackerQueue,
 } from './types';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -277,6 +279,11 @@ export const api = {
     }),
   reanalyzeIncident: (id: string) =>
     request<Incident>(`/api/incidents/${id}/reanalyze`, { method: 'POST' }),
+  createTrackerIssue: (id: string) =>
+    request<Incident>(`/api/incidents/${id}/tracker`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   deleteIncident: (id: string) =>
     request<void>(`/api/incidents/${id}`, { method: 'DELETE' }),
   clearIncidents: (body: {
@@ -303,4 +310,28 @@ export const api = {
     const qs = sp.toString();
     return request<LLMUsageStats>(`/api/usage/stats${qs ? `?${qs}` : ''}`);
   },
+
+  listTracker: () => request<TrackerConnection[]>('/api/tracker-connections'),
+  createTracker: (body: Partial<TrackerConnection>) =>
+    request<TrackerConnection>('/api/tracker-connections', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTracker: (id: string, body: Partial<TrackerConnection>) =>
+    request<TrackerConnection>(`/api/tracker-connections/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteTracker: (id: string) =>
+    request<void>(`/api/tracker-connections/${id}`, { method: 'DELETE' }),
+  testTrackerDirect: (body: Partial<TrackerConnection>) =>
+    request<{ ok: boolean; display?: string; queues?: TrackerQueue[]; error?: string }>(
+      '/api/tracker-connections/test',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+  testTrackerSaved: (id: string) =>
+    request<{ ok: boolean; display?: string; queues?: TrackerQueue[]; error?: string }>(
+      `/api/tracker-connections/${id}/test`,
+      { method: 'POST' }
+    ),
 };
