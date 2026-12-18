@@ -22,7 +22,7 @@ type Outcome struct {
 }
 
 // Run asks the model to edit the worktree. It does not commit or push.
-func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, handle *repo.Handle, inc model.Incident, repoNote string) (Outcome, error) {
+func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, handle *repo.Handle, inc model.Incident, repoNote string, onStep func([]model.AgentStep)) (Outcome, error) {
 	if handle == nil {
 		return Outcome{}, fmt.Errorf("репозиторий недоступен")
 	}
@@ -31,6 +31,13 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		{Role: llm.RoleUser, Content: userPrompt(profile, inc, repoNote)},
 	}
 	var out Outcome
+	var steps []model.AgentStep
+	report := func() {
+		if onStep == nil {
+			return
+		}
+		onStep(append([]model.AgentStep(nil), steps...))
+	}
 	for step := 0; step < maxSteps; step++ {
 		resp, err := provider.Chat(ctx, llm.ChatRequest{
 			Messages:    messages,
@@ -44,8 +51,15 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		out.Calls++
 		out.Usage = out.Usage.Add(resp.Usage)
 		if len(resp.ToolCalls) == 0 {
+			if text := strings.TrimSpace(resp.Content); text != "" {
+				steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
+				report()
+			}
 			out.Summary = strings.TrimSpace(resp.Content)
 			return out, nil
+		}
+		if text := strings.TrimSpace(resp.Content); text != "" {
+			steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
 		}
 		messages = append(messages, llm.Message{
 			Role:      llm.RoleAssistant,
@@ -56,6 +70,8 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		for _, tc := range resp.ToolCalls {
 			if tc.Name == "finish" {
 				out.Summary = finishSummary(tc.Arguments, resp.Content)
+				steps = append(steps, model.AgentStep{Tool: "finish", OutputPreview: truncate(out.Summary, 700)})
+				report()
 				finished = true
 				messages = append(messages, llm.Message{
 					Role:       llm.RoleTool,
@@ -66,6 +82,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				continue
 			}
 			result := execute(ctx, handle, tc)
+			steps = append(steps, model.AgentStep{
+				Tool:          tc.Name,
+				Input:         toolInput(tc),
+				OutputPreview: truncate(result, 500),
+			})
+			report()
 			messages = append(messages, llm.Message{
 				Role:       llm.RoleTool,
 				ToolCallID: tc.ID,
@@ -80,7 +102,26 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	if out.Summary == "" {
 		out.Summary = "Агент остановился по лимиту шагов."
 	}
+	steps = append(steps, model.AgentStep{Tool: "лимит", OutputPreview: out.Summary})
+	report()
 	return out, nil
+}
+
+func toolInput(tc llm.ToolCall) string {
+	var m map[string]any
+	if len(tc.Arguments) == 0 || json.Unmarshal(tc.Arguments, &m) != nil {
+		return truncate(string(tc.Arguments), 180)
+	}
+	parts := make([]string, 0, 4)
+	for _, key := range []string{"query", "file_path", "path_filter", "prefix"} {
+		if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
+			parts = append(parts, key+"="+truncate(v, 120))
+		}
+	}
+	if v, ok := m["old_string"].(string); ok && v != "" {
+		parts = append(parts, "old="+truncate(v, 80))
+	}
+	return strings.Join(parts, " ")
 }
 
 func userPrompt(profile model.LLMProfile, inc model.Incident, repoNote string) string {

@@ -19,6 +19,15 @@ import { IncidentDetailModal } from './IncidentDetailModal';
 
 const AUTO_REFRESH_STORAGE_KEY = 'logsentinel.incidents.autoRefreshSec';
 
+function fixActivity(summary?: string) {
+  const lines = (summary || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const current = lines.find((line) => line.startsWith('Сейчас:'));
+  return current || lines[lines.length - 1] || '';
+}
+
 export function IncidentsPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [stats, setStats] = useState<IncidentStats | null>(null);
@@ -501,7 +510,9 @@ export function IncidentsPage() {
                 )}
 
                 {inc.fix_status === 'running' && (
-                  <div className="text-xs text-emerald-300">Агент правит отдельную ветку…</div>
+                  <div className="text-xs text-emerald-300 whitespace-pre-wrap line-clamp-3">
+                    {fixActivity(inc.fix_summary) || 'Агент выбирает репозиторий и правит ветку…'}
+                  </div>
                 )}
                 {inc.fix_status === 'done' && inc.fix_branch && (
                   <div className="text-xs text-emerald-300">Ветка {inc.fix_branch}</div>

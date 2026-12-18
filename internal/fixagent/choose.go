@@ -51,6 +51,7 @@ func ChooseProject(ctx context.Context, provider llm.Provider, profile model.LLM
 		return Choice{}, err
 	}
 	id, reason := parseChoice(resp.Content, candidates, fallbackID)
+	id, reason = alignChoiceWithCause(authorityText(inc), candidates, id, reason)
 	return Choice{
 		ProjectID: id,
 		Reason:    reason,
@@ -60,29 +61,139 @@ func ChooseProject(ctx context.Context, provider llm.Provider, profile model.LLM
 }
 
 const chooseSystemPrompt = `You choose which repository a coding agent should patch.
-The log may come from one service while the bug is in another service it calls.
+The "Root cause" section is the finished investigation and decides which service owns the defect.
+Follow it even when the log, a stack frame, or a class name also exists in the service that emitted the log.
+Do not choose the logging repository only because a mentioned type is implemented there.
+If the root cause says the defect is in another candidate, choose that candidate.
 Pick exactly one candidate id. Reply with JSON only: {"project_id":"...","reason":"..."}.
-The reason is one Russian sentence explaining why that repository owns the fix.`
+The reason is one Russian sentence that quotes the owning service from the root cause.`
 
 func chooseUserPrompt(profile model.LLMProfile, inc model.Incident, candidates []RepoCandidate) string {
 	logText := inc.RawLog
 	if profile.ScrubPII {
 		logText = scrubber.Scrub(logText)
 	}
-	logText = truncate(logText, 4000)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Log project: %s\nSeverity: %s\nSummary: %s\n", inc.ProjectName, inc.Severity, strings.TrimSpace(inc.Summary))
+	fmt.Fprintf(&b, "Log project (this only shows where the line was written): %s\nSeverity: %s\nSummary: %s\n\n", inc.ProjectName, inc.Severity, strings.TrimSpace(inc.Summary))
+	b.WriteString("Root cause (primary source — choose the repository this analysis names):\n")
 	if cause := strings.TrimSpace(inc.RootCause); cause != "" {
-		fmt.Fprintf(&b, "Root cause:\n%s\n", truncate(cause, 1500))
+		b.WriteString(truncate(cause, 8000))
+	} else {
+		b.WriteString("(empty)")
+	}
+	b.WriteString("\n")
+	if len(inc.RecommendedActions) > 0 {
+		b.WriteString("\nRecommended actions:\n")
+		for _, act := range inc.RecommendedActions {
+			act = strings.TrimSpace(act)
+			if act != "" {
+				fmt.Fprintf(&b, "- %s\n", truncate(act, 500))
+			}
+		}
 	}
 	if logText != "" {
-		fmt.Fprintf(&b, "\nLog:\n%s\n", logText)
+		fmt.Fprintf(&b, "\nLog (secondary, do not let a class name here override the root cause):\n%s\n", truncate(logText, 2000))
 	}
 	b.WriteString("\nCandidates:\n")
 	for _, c := range candidates {
 		fmt.Fprintf(&b, "- id: %s\n  name: %s\n  repo: %s\n  logs: %s\n", c.ID, c.Name, c.Repo, c.Query)
 	}
 	return b.String()
+}
+
+func authorityText(inc model.Incident) string {
+	var b strings.Builder
+	b.WriteString(inc.RootCause)
+	for _, act := range inc.RecommendedActions {
+		b.WriteString("\n")
+		b.WriteString(act)
+	}
+	return b.String()
+}
+
+// alignChoiceWithCause keeps the model choice unless the investigation names
+// another candidate more often than the chosen one.
+func alignChoiceWithCause(cause string, candidates []RepoCandidate, chosenID, chosenReason string) (string, string) {
+	folded := strings.ToLower(cause)
+	bestID, bestName := "", ""
+	best, chosenScore, ties := 0, 0, 0
+	for _, c := range candidates {
+		n := candidateHits(folded, c)
+		if c.ID == chosenID {
+			chosenScore = n
+		}
+		if n > best {
+			best, bestID, bestName, ties = n, c.ID, c.Name, 1
+		} else if n == best && n > 0 {
+			ties++
+		}
+	}
+	if best == 0 || ties != 1 || bestID == chosenID || best <= chosenScore {
+		return chosenID, chosenReason
+	}
+	reason := fmt.Sprintf("Разбор причины указывает на «%s»", bestName)
+	if chosenReason != "" {
+		reason += ". Модель сначала выбрала другой репозиторий: " + chosenReason
+	}
+	return bestID, reason
+}
+
+func candidateHits(folded string, c RepoCandidate) int {
+	n := countToken(folded, c.Name)
+	if base := repoBase(c.Repo); base != "" && !strings.EqualFold(base, c.Name) {
+		n += countToken(folded, base)
+	}
+	return n
+}
+
+func repoBase(repo string) string {
+	repo = strings.TrimSpace(repo)
+	repo = strings.TrimSuffix(repo, ".git")
+	repo = strings.TrimRight(repo, "/")
+	if i := strings.LastIndexAny(repo, "/\\"); i >= 0 {
+		repo = repo[i+1:]
+	}
+	return repo
+}
+
+func countToken(hay, needle string) int {
+	needle = strings.ToLower(strings.TrimSpace(needle))
+	if len([]rune(needle)) < 4 {
+		return 0
+	}
+	n := 0
+	from := 0
+	for {
+		i := strings.Index(hay[from:], needle)
+		if i < 0 {
+			break
+		}
+		i += from
+		end := i + len(needle)
+		if leftEdge(hay, i) && rightEdge(hay, end) {
+			n++
+		}
+		from = end
+	}
+	return n
+}
+
+func leftEdge(s string, i int) bool {
+	if i <= 0 {
+		return true
+	}
+	return !isNameByte(s[i-1])
+}
+
+func rightEdge(s string, i int) bool {
+	if i >= len(s) {
+		return true
+	}
+	return !isNameByte(s[i])
+}
+
+func isNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
 }
 
 func parseChoice(content string, candidates []RepoCandidate, fallbackID string) (string, string) {

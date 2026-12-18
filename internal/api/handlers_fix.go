@@ -47,11 +47,25 @@ func (s *Server) executeIncidentFix(incidentID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
+	var (
+		branch   string
+		decision string
+		steps    []model.AgentStep
+	)
+	publish := func(statusLine string) {
+		_, _ = s.store.SetIncidentFix(context.Background(), incidentID, model.IncidentFix{
+			Status:  "running",
+			Branch:  branch,
+			Summary: formatFixLog(decision, branch, steps, statusLine),
+		})
+	}
 	fail := func(msg string) {
 		s.logger.Error("incident fix failed", "incident", incidentID, "err", msg)
 		_, _ = s.store.SetIncidentFix(context.Background(), incidentID, model.IncidentFix{
-			Status: "error",
-			Error:  msg,
+			Status:  "error",
+			Branch:  branch,
+			Summary: formatFixLog(decision, branch, steps, ""),
+			Error:   msg,
 		})
 	}
 
@@ -84,11 +98,14 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		return
 	}
 
+	publish("Смотрю разбор причины и выбираю репозиторий")
 	target, choice := s.chooseFixTarget(ctx, provider, profile, project, inc)
 	if choice.Calls > 0 {
 		s.recordFixUsage(ctx, project, profile, inc.ID, fixagent.Outcome{Usage: choice.Usage, Calls: choice.Calls})
 	}
 	editProfile, editProvider := s.fixEditor(ctx, profile, provider, target)
+	decision = fmt.Sprintf("Репозиторий «%s»: %s", target.Name, choice.Reason)
+	publish("Создаю ветку")
 
 	checkout, err := s.repos.BeginFixBranch(ctx, target.ID, target.GitLabRepoURL, target.GitLabToken, target.GitBranch, fixBranchName(inc.ID))
 	if err != nil {
@@ -100,11 +117,16 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		checkout.Cleanup(context.Background(), deleteBranch)
 	}()
 
-	note := fmt.Sprintf("Create the fix in repository %s (%s).", target.Name, target.GitLabRepoURL)
+	branch = checkout.Branch
+	publish("Агент читает код и готовит правку")
+	note := fmt.Sprintf("The root cause analysis already decided the defect belongs in %s (%s). Follow that analysis. Edit this checkout.", target.Name, target.GitLabRepoURL)
 	if target.ID != project.ID {
-		note = fmt.Sprintf("The log was emitted by %q. This checkout is %q (%s). Change the code here, not in the logging service.", project.Name, target.Name, target.GitLabRepoURL)
+		note = fmt.Sprintf("The log was emitted by %q, but the root cause analysis says the defect belongs in %q (%s). Follow the root cause. Change the code in this checkout, not in the logging service.", project.Name, target.Name, target.GitLabRepoURL)
 	}
-	outcome, err := fixagent.Run(ctx, editProvider, editProfile, checkout.Handle(), inc, note)
+	outcome, err := fixagent.Run(ctx, editProvider, editProfile, checkout.Handle(), inc, note, func(next []model.AgentStep) {
+		steps = next
+		publish("Агент выполняет шаг " + fmt.Sprint(len(steps)))
+	})
 	if err != nil {
 		fail(err.Error())
 		return
@@ -115,7 +137,7 @@ func (s *Server) executeIncidentFix(incidentID string) {
 	if summary == "" {
 		summary = "Агент подготовил исправление."
 	}
-	summary = fmt.Sprintf("Ветка в проекте «%s»: %s\n\n%s", target.Name, choice.Reason, summary)
+	decision = decision + "\n\n" + summary
 	message := fmt.Sprintf("fix: %s\n\nLogSentinel incident %s", firstLine(summary), inc.ID)
 	sha, empty, err := checkout.Commit(ctx, message)
 	if err != nil {
@@ -123,14 +145,14 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		return
 	}
 	if empty {
-		fail("Агент не изменил файлы. " + summary)
+		fail("Агент не изменил файлы.")
 		return
 	}
 
 	fixURL := ""
 	if checkout.Pushes() {
 		if err := checkout.Push(ctx); err != nil {
-			summary += "\n\nВетка создана в клоне, но push не удался: " + err.Error()
+			decision += "\n\nВетка создана в клоне, но push не удался: " + err.Error()
 		} else {
 			fixURL = checkout.BranchURL()
 		}
@@ -141,7 +163,7 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		Status:  "done",
 		Branch:  checkout.Branch,
 		Commit:  sha,
-		Summary: summary,
+		Summary: formatFixLog(decision, branch, steps, ""),
 		URL:     fixURL,
 	})
 	if err != nil {
@@ -245,6 +267,34 @@ func (s *Server) recordFixUsage(ctx context.Context, project model.Project, prof
 	if err != nil {
 		s.logger.Warn("record fix usage", "err", err)
 	}
+}
+
+func formatFixLog(decision, branch string, steps []model.AgentStep, statusLine string) string {
+	var b strings.Builder
+	if line := strings.TrimSpace(statusLine); line != "" {
+		fmt.Fprintf(&b, "Сейчас: %s\n", line)
+	}
+	if branch != "" {
+		fmt.Fprintf(&b, "Ветка: %s\n", branch)
+	}
+	if text := strings.TrimSpace(decision); text != "" {
+		b.WriteString(text)
+		b.WriteString("\n")
+	}
+	if len(steps) > 0 {
+		b.WriteString("\nХод агента:\n")
+		for i, st := range steps {
+			fmt.Fprintf(&b, "%d. %s", i+1, st.Tool)
+			if input := strings.TrimSpace(st.Input); input != "" {
+				fmt.Fprintf(&b, " %s", input)
+			}
+			b.WriteString("\n")
+			if preview := strings.TrimSpace(st.OutputPreview); preview != "" {
+				fmt.Fprintf(&b, "%s\n", preview)
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func fixBranchName(incidentID string) string {

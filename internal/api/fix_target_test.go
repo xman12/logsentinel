@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"logsentinel/internal/model"
@@ -22,6 +23,17 @@ func TestFixTargetsIncludesReverseLink(t *testing.T) {
 	}
 	if !seen["pay"] || !seen["other"] || seen["lone"] {
 		t.Fatalf("%+v", ids(got))
+	}
+}
+
+func TestFormatFixLogShowsCurrentStep(t *testing.T) {
+	text := formatFixLog("Репозиторий «payments»: разбор причины", "fix/logsentinel-ab", []model.AgentStep{{
+		Tool: "search_code", Input: "query=classifier", OutputPreview: "найдено в payments",
+	}}, "Агент выполняет шаг 1")
+	for _, part := range []string{"Сейчас: Агент выполняет шаг 1", "Ветка: fix/logsentinel-ab", "1. search_code", "payments"} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("missing %q in %s", part, text)
+		}
 	}
 }
 

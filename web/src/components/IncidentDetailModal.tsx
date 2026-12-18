@@ -311,15 +311,20 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
               }`}
             >
               <div className="font-semibold">
-                {incident.fix_status === 'running' && 'Агент правит отдельную ветку'}
+                {incident.fix_status === 'running' && 'Агент работает'}
                 {incident.fix_status === 'done' && (incident.fix_branch || 'Исправление закоммичено')}
                 {incident.fix_status === 'error' && 'Исправление не удалось'}
               </div>
+              {incident.fix_status === 'running' && (
+                <div className="mt-1 text-[11px] text-emerald-200/80">Ход обновляется каждые несколько секунд</div>
+              )}
               {incident.fix_commit && (
                 <div className="mt-1 text-xs font-mono text-slate-400">{incident.fix_commit.slice(0, 12)}</div>
               )}
               {incident.fix_summary && (
-                <p className="mt-2 whitespace-pre-wrap text-xs text-slate-300">{incident.fix_summary}</p>
+                <pre className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap text-xs text-slate-200 font-sans">
+                  {incident.fix_summary}
+                </pre>
               )}
               {incident.fix_error && <p className="mt-2 whitespace-pre-wrap text-xs">{incident.fix_error}</p>}
             </div>

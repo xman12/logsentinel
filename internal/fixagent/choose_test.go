@@ -43,6 +43,38 @@ func TestChooseProjectUsesRelatedRepo(t *testing.T) {
 	}
 }
 
+func TestChooseProjectFollowsRootCauseOverLogRepo(t *testing.T) {
+	provider := &scripted{responses: []llm.ChatResponse{{
+		Content: `{"project_id":"nav","reason":"маппер лежит в NAV-BFF"}`,
+	}}}
+	choice, err := ChooseProject(context.Background(), provider, model.LLMProfile{}, model.Incident{
+		ProjectName: "NAV-BFF",
+		RootCause:   "Лог написал NAV-BFF, но дефект в сервисе payments: classifier_api_version не отдаёт payments. Чинить нужно payments.",
+		RawLog:      "missing mapper ConfigMapperRegistry classifier_api_version",
+	}, []RepoCandidate{
+		{ID: "nav", Name: "NAV-BFF", Repo: "/repos/navigation-bff"},
+		{ID: "pay", Name: "payments", Repo: "/repos/payments"},
+	}, "nav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if choice.ProjectID != "pay" || !strings.Contains(choice.Reason, "payments") {
+		t.Fatalf("%+v", choice)
+	}
+}
+
+func TestChooseUserPromptPutsRootCauseFirst(t *testing.T) {
+	text := chooseUserPrompt(model.LLMProfile{}, model.Incident{
+		RootCause: "чинить payments",
+		RawLog:    "ConfigMapperRegistry",
+	}, nil)
+	causeAt := strings.Index(text, "Root cause")
+	logAt := strings.Index(text, "Log (secondary")
+	if causeAt < 0 || logAt < 0 || causeAt > logAt {
+		t.Fatal(text)
+	}
+}
+
 func TestChooseProjectFallsBackOnUnknownID(t *testing.T) {
 	provider := &scripted{responses: []llm.ChatResponse{{
 		Content: `{"project_id":"missing","reason":"нет"}`,
