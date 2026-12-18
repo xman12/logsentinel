@@ -13,9 +13,8 @@ import (
 )
 
 // maxSteps is the number of model calls the editor may make. One call is
-// one search, read, or edit. The whole fix is also stopped after 15 minutes,
-// so this stays inside that deadline when a call takes a few seconds.
-const maxSteps = 60
+// one search, read, or edit. The whole fix is also stopped after 60 minutes.
+const maxSteps = 150
 
 // Outcome is what the model did before git commit.
 type Outcome struct {

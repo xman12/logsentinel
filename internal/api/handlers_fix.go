@@ -44,7 +44,7 @@ func (s *Server) handleStartIncidentFix(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) executeIncidentFix(incidentID string) {
 	defer s.fixRuns.Delete(incidentID)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
 	defer cancel()
 
 	var (
