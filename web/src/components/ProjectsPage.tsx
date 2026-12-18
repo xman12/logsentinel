@@ -15,7 +15,7 @@ import { api } from '../api';
 import type { GrafanaConnection, LLMProfile, LogEntry, LokiDatasource, Project, ScanRun } from '../types';
 import { formatTime } from './badges';
 
-export function ProjectsPage() {
+export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
   const [llms, setLlms] = useState<LLMProfile[]>([]);
@@ -495,6 +495,14 @@ export function ProjectsPage() {
             </select>
             <p className="mt-1 text-[11px] text-slate-500">
               Более сильная модель только для кнопки «Исправить в ветке». Разбор логов остаётся на профиле выше.
+              {onManageModels && (
+                <>
+                  {' '}
+                  <button type="button" onClick={onManageModels} className="text-indigo-300 hover:text-white">
+                    Добавить модель
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -744,21 +752,36 @@ export function ProjectsPage() {
                   <div className="text-xs font-mono text-slate-500 mt-0.5">
                     GitLab: {p.gitlab_repo_url} ({p.git_branch})
                   </div>
-                  <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                    LLM для исправления
-                    <select
-                      value={p.fix_llm_profile_id || ''}
-                      onChange={(e) => void setFixLLM(p, e.target.value)}
-                      className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
-                    >
-                      <option value="">Та же, что для разбора</option>
-                      {llms.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.name} ({l.model})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    <span>
+                      Разбор: {llms.find((l) => l.id === p.llm_profile_id)?.name || 'не задана'}
+                    </span>
+                    <label className="inline-flex items-center gap-2">
+                      Исправление
+                      <select
+                        aria-label="LLM для исправления"
+                        value={p.fix_llm_profile_id || ''}
+                        onChange={(e) => void setFixLLM(p, e.target.value)}
+                        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
+                      >
+                        <option value="">Та же, что для разбора</option>
+                        {llms.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.name} ({l.model})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {onManageModels && (
+                      <button
+                        type="button"
+                        onClick={onManageModels}
+                        className="px-2 py-1 rounded-lg text-indigo-300 hover:text-white hover:bg-indigo-500/20"
+                      >
+                        Добавить модель
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">

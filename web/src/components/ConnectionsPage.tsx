@@ -17,14 +17,23 @@ import type {
   LLMProfile,
   LLMProviderType,
   LokiDatasource,
+  Project,
   TrackerConnection,
   TrackerOrgKind,
   TrackerQueue,
 } from '../types';
 
-export function ConnectionsPage() {
+export function ConnectionsPage({
+  startFixModel = false,
+  onStartFixModelHandled,
+}: {
+  startFixModel?: boolean;
+  onStartFixModelHandled?: () => void;
+}) {
   const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
   const [llms, setLlms] = useState<LLMProfile[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsReady, setProjectsReady] = useState(false);
   const [trackers, setTrackers] = useState<TrackerConnection[]>([]);
 
   // Grafana form
@@ -49,7 +58,10 @@ export function ConnectionsPage() {
   const [lTest, setLTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const [lBusy, setLBusy] = useState(false);
   const [editingLLM, setEditingLLM] = useState<LLMProfile | null>(null);
+  const [fixDraft, setFixDraft] = useState(false);
+  const [fixAssign, setFixAssign] = useState('');
   const llmFormRef = useRef<HTMLFormElement>(null);
+  const openedFixForm = useRef(false);
 
   const [savedTestMsg, setSavedTestMsg] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
@@ -65,15 +77,60 @@ export function ConnectionsPage() {
   const [editingTracker, setEditingTracker] = useState<TrackerConnection | null>(null);
 
   const load = async () => {
-    const [g, l, t] = await Promise.all([api.listGrafana(), api.listLLMProfiles(), api.listTracker()]);
+    const [g, l, t, p] = await Promise.all([
+      api.listGrafana(),
+      api.listLLMProfiles(),
+      api.listTracker(),
+      api.listProjects(),
+    ]);
     setGrafanas(g);
     setLlms(l);
     setTrackers(t);
+    setProjects(p);
+    setProjectsReady(true);
+  };
+
+  const llmLabel = (id?: string) => {
+    const profile = llms.find((item) => item.id === id);
+    return profile ? `${profile.name} (${profile.model})` : 'не задана';
+  };
+
+  const startFixModelForm = () => {
+    setEditingLLM(null);
+    setLName('Исправление');
+    setLUseTools(true);
+    setLTest(null);
+    setFixDraft(true);
+    setFixAssign(projects.length === 1 ? projects[0].id : projects.length > 1 ? 'all' : '');
+    llmFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const assignFixProfile = async (profileID: string, target: string) => {
+    const selected = target === 'all' ? projects : projects.filter((project) => project.id === target);
+    for (const project of selected) {
+      await api.updateProject(project.id, { ...project, fix_llm_profile_id: profileID });
+    }
+  };
+
+  const setProjectFixLLM = async (project: Project, profileID: string) => {
+    try {
+      await api.updateProject(project.id, { ...project, fix_llm_profile_id: profileID });
+      await load();
+    } catch (err) {
+      alert((err as Error).message);
+    }
   };
 
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (!startFixModel || !projectsReady || openedFixForm.current) return;
+    openedFixForm.current = true;
+    startFixModelForm();
+    onStartFixModelHandled?.();
+  }, [startFixModel, projectsReady]);
 
   const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
     setLTest(null);
@@ -219,6 +276,8 @@ export function ConnectionsPage() {
     setLUseTools(true);
     setLScrubPii(false);
     setLTest(null);
+    setFixDraft(false);
+    setFixAssign('');
   };
 
   const startEditLLM = (profile: LLMProfile) => {
@@ -280,12 +339,16 @@ export function ConnectionsPage() {
       };
       if (editingLLM) {
         await api.updateLLMProfile(editingLLM.id, body);
+        if (fixAssign) await assignFixProfile(editingLLM.id, fixAssign);
         resetLLMForm();
       } else {
-        await api.createLLMProfile(body);
+        const created = await api.createLLMProfile(body);
+        if (fixAssign) await assignFixProfile(created.id, fixAssign);
         setLName('');
         setLApiKey('');
         setLTest(null);
+        setFixDraft(false);
+        setFixAssign('');
       }
       await load();
     } catch (err) {
@@ -300,7 +363,7 @@ export function ConnectionsPage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-100">Подключения (Grafana, LLM и Трекер)</h1>
         <p className="text-sm text-slate-400 mt-0.5">
-          Токены и API-ключи шифруются локально (AES-256-GCM) перед сохранением в SQLite
+          Токены и API-ключи шифруются локально (AES-256-GCM). Модель для исправления бага в ветке задаётся в блоке LLM.
         </p>
       </div>
 
@@ -490,6 +553,56 @@ export function ConnectionsPage() {
 
       {/* LLM Section */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-slate-800">
+        <div className="lg:col-span-2 p-5 rounded-xl bg-slate-900 border border-indigo-500/30 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-100">Модель для исправления в ветке</h2>
+              <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+                Кнопка «Исправить в ветке» может вызывать другую, более сильную модель. Добавьте её здесь и назначьте проекту. Разбор логов останется на своей модели.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={startFixModelForm}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
+            >
+              <Plus className="w-4 h-4" /> Добавить модель для исправления
+            </button>
+          </div>
+          {projects.length === 0 ? (
+            <p className="text-xs text-slate-500">Проектов пока нет. Модель можно сохранить сейчас и выбрать её при создании проекта.</p>
+          ) : (
+            <div className="space-y-2">
+              {projects.map((project) => (
+                <div
+                  key={project.id}
+                  className="flex flex-wrap items-center gap-3 p-3 rounded-lg bg-slate-950 border border-slate-800"
+                >
+                  <div className="min-w-40">
+                    <div className="text-sm font-medium text-slate-100">{project.name}</div>
+                    <div className="text-[11px] text-slate-500">Разбор: {llmLabel(project.llm_profile_id)}</div>
+                  </div>
+                  <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    Исправление
+                    <select
+                      value={project.fix_llm_profile_id || ''}
+                      onChange={(e) => void setProjectFixLLM(project, e.target.value)}
+                      className="px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-200"
+                    >
+                      <option value="">Та же, что для разбора</option>
+                      {llms.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name} ({profile.model})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <form ref={llmFormRef} onSubmit={saveLLM} className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2 text-base font-semibold text-slate-100">
@@ -591,6 +704,31 @@ export function ConnectionsPage() {
             {editingLLM?.has_api_key && !lApiKey && (
               <p className="text-[11px] text-slate-500 mt-1">
                 Пустое поле не меняет сохранённый ключ. Проверка без нового ключа идёт по уже сохранённому профилю.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Назначить на исправление в ветке</label>
+            <select
+              value={fixAssign}
+              onChange={(e) => {
+                setFixAssign(e.target.value);
+                setFixDraft(e.target.value !== '');
+              }}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            >
+              <option value="">Не назначать, только сохранить профиль</option>
+              {projects.length > 1 && <option value="all">Все проекты</option>}
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+            {fixDraft && (
+              <p className="mt-1 text-[11px] text-indigo-300">
+                После сохранения эта модель будет вызываться кнопкой «Исправить в ветке». Модель разбора логов не изменится.
               </p>
             )}
           </div>
@@ -697,6 +835,15 @@ export function ConnectionsPage() {
                     <div className="text-xs font-mono text-slate-400 mt-1 flex items-center gap-1.5">
                       <Server className="w-3.5 h-3.5" /> {p.model} @ {p.base_url}
                     </div>
+                    {projects.some((project) => project.fix_llm_profile_id === p.id) && (
+                      <div className="text-[11px] text-indigo-300 mt-1">
+                        Исправление:{' '}
+                        {projects
+                          .filter((project) => project.fix_llm_profile_id === p.id)
+                          .map((project) => project.name)
+                          .join(', ')}
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <button

@@ -26,6 +26,7 @@ type Tab = 'incidents' | 'search' | 'traces' | 'metrics' | 'projects' | 'connect
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
+  const [openFixModel, setOpenFixModel] = useState(false);
   const alerts = useIncidentAlerts();
 
   useEffect(() => {
@@ -122,8 +123,20 @@ export function App() {
         {tab === 'search' && <LogSearchPage />}
         {tab === 'traces' && <TracesPage />}
         {tab === 'metrics' && <MetricsPage />}
-        {tab === 'projects' && <ProjectsPage />}
-        {tab === 'connections' && <ConnectionsPage />}
+        {tab === 'projects' && (
+          <ProjectsPage
+            onManageModels={() => {
+              setOpenFixModel(true);
+              setTab('connections');
+            }}
+          />
+        )}
+        {tab === 'connections' && (
+          <ConnectionsPage
+            startFixModel={openFixModel}
+            onStartFixModelHandled={() => setOpenFixModel(false)}
+          />
+        )}
         {tab === 'playground' && <PlaygroundPage />}
         {tab === 'usage' && <UsagePage />}
       </main>
