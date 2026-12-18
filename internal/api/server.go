@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"logsentinel/internal/codex"
+	"logsentinel/internal/cursorcli"
 	"logsentinel/internal/repo"
 	"logsentinel/internal/storage"
 	"logsentinel/internal/worker"
@@ -25,6 +26,7 @@ type Server struct {
 	mux       *http.ServeMux
 	fixRuns   sync.Map
 	codex     *codex.Client
+	cursor    *cursorcli.Client
 }
 
 func NewServer(store *storage.Store, repos *repo.Manager, scheduler *worker.Scheduler, logger *slog.Logger, webFS fs.FS) *Server {
@@ -43,6 +45,11 @@ func NewServer(store *storage.Store, repos *repo.Manager, scheduler *worker.Sche
 // SetCodex connects the local Codex CLI used by profiles of type codex_cli.
 func (s *Server) SetCodex(c *codex.Client) {
 	s.codex = c
+}
+
+// SetCursor connects the local Cursor CLI used by profiles of type cursor_cli.
+func (s *Server) SetCursor(c *cursorcli.Client) {
+	s.cursor = c
 }
 
 func (s *Server) Handler() http.Handler {
@@ -93,6 +100,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/codex/status", s.handleCodexStatus)
 	s.mux.HandleFunc("POST /api/codex/login", s.handleCodexLogin)
 	s.mux.HandleFunc("POST /api/codex/logout", s.handleCodexLogout)
+	s.mux.HandleFunc("GET /api/cursor/status", s.handleCursorStatus)
+	s.mux.HandleFunc("POST /api/cursor/login", s.handleCursorLogin)
+	s.mux.HandleFunc("POST /api/cursor/logout", s.handleCursorLogout)
 
 	// Projects
 	s.mux.HandleFunc("GET /api/projects", s.handleListProjects)

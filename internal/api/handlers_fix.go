@@ -93,7 +93,7 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		return
 	}
 	var provider llm.Provider
-	if profile.ProviderType != model.LLMProviderCodexCLI {
+	if !profile.ProviderType.IsCLI() {
 		provider, err = llm.NewProviderFromProfile(profile)
 		if err != nil {
 			fail(err.Error())
@@ -136,6 +136,18 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		result, runErr := s.codex.Edit(ctx, checkout.Dir, editProfile.Model, fixagent.CodexPrompt(editProfile, inc, note), func(next []model.AgentStep) {
 			steps = next
 			publish("Codex выполняет шаг " + fmt.Sprint(len(steps)))
+		})
+		outcome = fixagent.Outcome{Summary: result.Summary, Usage: result.Usage, Calls: result.Calls}
+		err = runErr
+	} else if editProfile.ProviderType == model.LLMProviderCursorCLI {
+		if s.cursor == nil {
+			fail("Cursor CLI не настроен")
+			return
+		}
+		publish("Cursor читает репозиторий и готовит правку")
+		result, runErr := s.cursor.Edit(ctx, checkout.Dir, editProfile.Model, fixagent.CodexPrompt(editProfile, inc, note), func(next []model.AgentStep) {
+			steps = next
+			publish("Cursor выполняет шаг " + fmt.Sprint(len(steps)))
 		})
 		outcome = fixagent.Outcome{Summary: result.Summary, Usage: result.Usage, Calls: result.Calls}
 		err = runErr
@@ -205,7 +217,7 @@ func (s *Server) chooseForFix(ctx context.Context, provider llm.Provider, profil
 	}
 	if source.LLMProfileID != "" && source.LLMProfileID != profile.ID {
 		other, err := s.store.GetLLMProfile(ctx, source.LLMProfileID, true)
-		if err == nil && other.ProviderType != model.LLMProviderCodexCLI {
+		if err == nil && !other.ProviderType.IsCLI() {
 			if chat, err := llm.NewProviderFromProfile(other); err == nil {
 				return s.chooseFixTarget(ctx, chat, other, source, inc)
 			}
@@ -285,7 +297,7 @@ func (s *Server) fixEditor(ctx context.Context, fallback model.LLMProfile, fallb
 	if err != nil {
 		return fallback, fallbackProvider
 	}
-	if profile.ProviderType == model.LLMProviderCodexCLI {
+	if profile.ProviderType.IsCLI() {
 		return profile, nil
 	}
 	provider, err := llm.NewProviderFromProfile(profile)

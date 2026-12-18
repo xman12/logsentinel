@@ -63,6 +63,7 @@ export function ConnectionsPage({
   const [fixAssign, setFixAssign] = useState('');
   const llmFormRef = useRef<HTMLFormElement>(null);
   const openedFixForm = useRef(false);
+  const cursorReq = useRef(0);
 
   const [savedTestMsg, setSavedTestMsg] = useState<Record<string, { ok: boolean; msg: string }>>({});
 
@@ -79,6 +80,10 @@ export function ConnectionsPage({
   const [codex, setCodex] = useState<CodexLoginStatus | null>(null);
   const [codexBusy, setCodexBusy] = useState(false);
   const [codexWatch, setCodexWatch] = useState(0);
+  const [cursor, setCursor] = useState<CodexLoginStatus | null>(null);
+  const [cursorBusy, setCursorBusy] = useState(false);
+  const [cursorWatch, setCursorWatch] = useState(0);
+  const cliProvider = lProvider === 'codex_cli' || lProvider === 'cursor_cli';
 
   const load = async () => {
     const [g, l, t, p] = await Promise.all([
@@ -98,6 +103,7 @@ export function ConnectionsPage({
     const profile = llms.find((item) => item.id === id);
     if (!profile) return 'не задана';
     if (profile.provider_type === 'codex_cli') return `${profile.name} (Codex CLI)`;
+    if (profile.provider_type === 'cursor_cli') return `${profile.name} (Cursor)`;
     return `${profile.name} (${profile.model})`;
   };
 
@@ -155,13 +161,36 @@ export function ConnectionsPage({
   }, [lProvider, codexWatch]);
 
   useEffect(() => {
+    if (lProvider !== 'cursor_cli') return;
+    let cancel = false;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const status = await api.cursorStatus();
+        if (cancel) return;
+        setCursor(status);
+        timer = window.setTimeout(tick, status.pending ? 2000 : 15000);
+      } catch (err) {
+        if (!cancel) {
+          setCursor({ logged_in: false, pending: false, error: (err as Error).message });
+        }
+      }
+    };
+    void tick();
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, [lProvider, cursorWatch]);
+
+  useEffect(() => {
     if (!startFixModel || !projectsReady || openedFixForm.current) return;
     openedFixForm.current = true;
     startFixModelForm();
     onStartFixModelHandled?.();
   }, [startFixModel, projectsReady]);
 
-  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'codex-cli' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
+  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'codex-cli' | 'cursor' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
     setLTest(null);
     if (preset === 'ollama') {
       setLName('Local Ollama');
@@ -200,6 +229,15 @@ export function ConnectionsPage({
     } else if (preset === 'codex-cli') {
       setLName('Codex');
       setLProvider('codex_cli');
+      setLLocal(false);
+      setLBaseUrl('');
+      setLModel('');
+      setLApiKey('');
+      setLUseTools(false);
+      setLScrubPii(true);
+    } else if (preset === 'cursor') {
+      setLName('Cursor');
+      setLProvider('cursor_cli');
       setLLocal(false);
       setLBaseUrl('');
       setLModel('');
@@ -382,6 +420,39 @@ export function ConnectionsPage({
     }
   };
 
+  const startCursorLogin = async () => {
+    const req = ++cursorReq.current;
+    setCursorBusy(true);
+    setCursor({ logged_in: false, pending: true });
+    try {
+      const status = await api.cursorLogin();
+      if (cursorReq.current === req) setCursor(status);
+      setCursorWatch((value) => value + 1);
+    } catch (err) {
+      if (cursorReq.current === req) {
+        setCursor({ logged_in: false, pending: false, error: (err as Error).message });
+      }
+    } finally {
+      if (cursorReq.current === req) setCursorBusy(false);
+    }
+  };
+
+  const logoutCursor = async () => {
+    const req = ++cursorReq.current;
+    setCursorBusy(true);
+    try {
+      const status = await api.cursorLogout();
+      if (cursorReq.current === req) setCursor(status);
+      setCursorWatch((value) => value + 1);
+    } catch (err) {
+      if (cursorReq.current === req) {
+        setCursor({ logged_in: false, pending: false, error: (err as Error).message });
+      }
+    } finally {
+      if (cursorReq.current === req) setCursorBusy(false);
+    }
+  };
+
   const saveLLM = async (e: React.FormEvent) => {
     e.preventDefault();
     setLBusy(true);
@@ -389,10 +460,10 @@ export function ConnectionsPage({
       const body = {
         name: lName,
         provider_type: lProvider,
-        is_local: lProvider === 'codex_cli' ? false : lLocal,
-        base_url: lProvider === 'codex_cli' ? '' : lBaseUrl,
+        is_local: cliProvider ? false : lLocal,
+        base_url: cliProvider ? '' : lBaseUrl,
         model: lModel,
-        api_key: lProvider === 'codex_cli' ? '' : lApiKey,
+        api_key: cliProvider ? '' : lApiKey,
         use_tools: lUseTools,
         scrub_pii: lScrubPii,
         temperature: editingLLM?.temperature ?? 0.1,
@@ -678,6 +749,7 @@ export function ConnectionsPage({
                   ['openai', 'OpenAI'],
                   ['codex', 'Codex'],
                   ['codex-cli', 'Codex CLI'],
+                  ['cursor', 'Cursor'],
                   ['gemini', 'Gemini'],
                   ['deepseek', 'DeepSeek'],
                   ['grok', 'Grok'],
@@ -697,7 +769,7 @@ export function ConnectionsPage({
             </div>
           </div>
           <p className="text-[11px] text-slate-500">
-            Пресет только заполняет поля. «Codex CLI» входит по ссылке без API-ключа. Ключ для gpt-5.3-codex по-прежнему задаётся пресетом «Codex».
+            Пресет только заполняет поля. «Codex CLI» и «Cursor» входят по ссылке без API-ключа. Ключ для gpt-5.3-codex по-прежнему задаётся пресетом «Codex».
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -721,6 +793,7 @@ export function ConnectionsPage({
                 <option value="openai_compat">OpenAI-compatible (Ollama, vLLM, OpenAI, OpenRouter)</option>
                 <option value="anthropic">Anthropic (Claude native API)</option>
                 <option value="codex_cli">Codex CLI (вход по ссылке)</option>
+                <option value="cursor_cli">Cursor (вход через аккаунт)</option>
               </select>
             </div>
           </div>
@@ -774,6 +847,55 @@ export function ConnectionsPage({
                 </button>
               </div>
             </div>
+          ) : lProvider === 'cursor_cli' ? (
+            <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-950/20 p-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Модель Cursor</label>
+                <input
+                  value={lModel}
+                  onChange={(e) => setLModel(e.target.value)}
+                  placeholder="Пусто — модель аккаунта. Например composer-2.5"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+              <p className="text-xs text-slate-300">
+                Вход один на эту машину и общий с командой <span className="font-mono">agent login</span>. На macOS сессия хранится в связке ключей, кнопка «Выйти» завершает и её.
+                Ключ API не нужен. Для разбора логов оставьте обычный профиль, а этот назначьте на исправление в ветке.
+              </p>
+              {cursor?.logged_in && (
+                <p className="text-sm text-sky-300">{cursor.detail || 'Вход выполнен'}</p>
+              )}
+              {cursor?.pending && cursor.verification_url && (
+                <div className="space-y-1 text-sm">
+                  <a href={cursor.verification_url} target="_blank" rel="noreferrer" className="text-sky-300 underline break-all">
+                    {cursor.verification_url}
+                  </a>
+                  <p className="text-[11px] text-slate-400">Открывайте ссылку только если вход запустили вы. Ссылка действует, пока идёт ожидание.</p>
+                </div>
+              )}
+              {cursor?.pending && !cursor.verification_url && (
+                <p className="text-xs text-slate-400">Ждём ссылку для входа…</p>
+              )}
+              {cursor?.error && <p className="text-xs text-rose-300 whitespace-pre-wrap">{cursor.error}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={cursorBusy || cursor?.logged_in}
+                  onClick={() => void startCursorLogin()}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-700 hover:bg-sky-600 text-white disabled:opacity-50"
+                >
+                  {cursor?.pending ? 'Ждём вход…' : 'Войти через Cursor'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!cursor?.logged_in && !cursor?.pending}
+                  onClick={() => void logoutCursor()}
+                  className="px-3 py-1.5 rounded-lg text-xs text-slate-300 bg-slate-800 border border-slate-700 disabled:opacity-50"
+                >
+                  Выйти
+                </button>
+              </div>
+            </div>
           ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -799,7 +921,7 @@ export function ConnectionsPage({
           </div>
           )}
 
-          {lProvider !== 'codex_cli' && (
+          {!cliProvider && (
           <div>
             <label className="block text-xs text-slate-400 mb-1">
               API Key {lLocal && '(необязательно для локальных серверов)'}
@@ -850,7 +972,7 @@ export function ConnectionsPage({
             )}
           </div>
 
-          {lProvider !== 'codex_cli' && (
+          {!cliProvider && (
           <div className="flex flex-wrap gap-4 text-xs text-slate-300">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -887,7 +1009,7 @@ export function ConnectionsPage({
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              disabled={lBusy || (lProvider !== 'codex_cli' && !lModel)}
+              disabled={lBusy || (!cliProvider && !lModel)}
               onClick={testLLMForm}
               className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
             >
@@ -955,7 +1077,9 @@ export function ConnectionsPage({
                       <Server className="w-3.5 h-3.5" />{' '}
                       {p.provider_type === 'codex_cli'
                         ? `Codex CLI${p.model ? ` · ${p.model}` : ''}`
-                        : `${p.model} @ ${p.base_url}`}
+                        : p.provider_type === 'cursor_cli'
+                          ? `Cursor${p.model ? ` · ${p.model}` : ''}`
+                          : `${p.model} @ ${p.base_url}`}
                     </div>
                     {projects.some((project) => project.fix_llm_profile_id === p.id) && (
                       <div className="text-[11px] text-indigo-300 mt-1">

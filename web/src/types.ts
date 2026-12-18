@@ -104,7 +104,7 @@ export interface TraceLogLink {
   error?: string;
 }
 
-export type LLMProviderType = 'openai_compat' | 'anthropic' | 'codex_cli';
+export type LLMProviderType = 'openai_compat' | 'anthropic' | 'codex_cli' | 'cursor_cli';
 
 export interface CodexLoginStatus {
   logged_in: boolean;

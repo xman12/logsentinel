@@ -72,7 +72,7 @@ func validateLLMProfile(req *model.LLMProfile) error {
 	if req.ProviderType == "" {
 		req.ProviderType = model.LLMProviderOpenAICompat
 	}
-	if req.ProviderType == model.LLMProviderCodexCLI {
+	if req.ProviderType.IsCLI() {
 		req.APIKey = ""
 		req.BaseURL = ""
 		req.IsLocal = false
@@ -91,8 +91,12 @@ func (s *Server) handleTestLLMDirect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if req.ProviderType == model.LLMProviderCodexCLI {
+	switch req.ProviderType {
+	case model.LLMProviderCodexCLI:
 		s.writeCodexTest(w, r)
+		return
+	case model.LLMProviderCursorCLI:
+		s.writeCursorTest(w, r)
 		return
 	}
 	provider, err := llm.NewProviderFromProfile(req)
@@ -114,8 +118,12 @@ func (s *Server) handleTestLLMSaved(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, err)
 		return
 	}
-	if prof.ProviderType == model.LLMProviderCodexCLI {
+	switch prof.ProviderType {
+	case model.LLMProviderCodexCLI:
 		s.writeCodexTest(w, r)
+		return
+	case model.LLMProviderCursorCLI:
+		s.writeCursorTest(w, r)
 		return
 	}
 	provider, err := llm.NewProviderFromProfile(prof)

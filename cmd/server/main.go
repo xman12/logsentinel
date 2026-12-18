@@ -14,6 +14,7 @@ import (
 	"logsentinel/internal/codex"
 	"logsentinel/internal/config"
 	"logsentinel/internal/crypto"
+	"logsentinel/internal/cursorcli"
 	"logsentinel/internal/notifier"
 	"logsentinel/internal/repo"
 	"logsentinel/internal/storage"
@@ -54,6 +55,7 @@ func main() {
 
 	apiServer := api.NewServer(store, repoMgr, sched, logger, webFS)
 	apiServer.SetCodex(codex.New(cfg.CodexBin, cfg.CodexHome))
+	apiServer.SetCursor(cursorcli.New(cfg.CursorBin, cfg.CursorHome))
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,

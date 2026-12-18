@@ -135,7 +135,15 @@ const (
 	// LLMProviderCodexCLI uses a local Codex CLI session (ChatGPT device login),
 	// not an API key.
 	LLMProviderCodexCLI LLMProviderType = "codex_cli"
+	// LLMProviderCursorCLI uses a local Cursor CLI session (`agent login`),
+	// not an API key.
+	LLMProviderCursorCLI LLMProviderType = "cursor_cli"
 )
+
+// IsCLI is a profile that signs in through a local agent CLI instead of an API key.
+func (t LLMProviderType) IsCLI() bool {
+	return t == LLMProviderCodexCLI || t == LLMProviderCursorCLI
+}
 
 type LLMProfile struct {
 	ID           string          `json:"id"`

@@ -15,6 +15,8 @@ type Config struct {
 	LogLevel      string
 	CodexBin      string
 	CodexHome     string
+	CursorBin     string
+	CursorHome    string
 }
 
 func Load() Config {
@@ -33,6 +35,8 @@ func Load() Config {
 		LogLevel:      getEnv("LOGSENTINEL_LOG_LEVEL", "info"),
 		CodexBin:      getEnv("LOGSENTINEL_CODEX_BIN", "codex"),
 		CodexHome:     getEnv("LOGSENTINEL_CODEX_HOME", filepath.Join(dataDir, "codex")),
+		CursorBin:     getEnv("LOGSENTINEL_CURSOR_BIN", "agent"),
+		CursorHome:    getEnv("LOGSENTINEL_CURSOR_HOME", filepath.Join(dataDir, "cursor")),
 	}
 }
 

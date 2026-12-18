@@ -182,6 +182,9 @@ export const api = {
   codexStatus: () => request<CodexLoginStatus>('/api/codex/status'),
   codexLogin: () => request<CodexLoginStatus>('/api/codex/login', { method: 'POST' }),
   codexLogout: () => request<CodexLoginStatus>('/api/codex/logout', { method: 'POST' }),
+  cursorStatus: () => request<CodexLoginStatus>('/api/cursor/status'),
+  cursorLogin: () => request<CodexLoginStatus>('/api/cursor/login', { method: 'POST' }),
+  cursorLogout: () => request<CodexLoginStatus>('/api/cursor/logout', { method: 'POST' }),
 
   // Projects
   listProjects: () => request<Project[]>('/api/projects'),

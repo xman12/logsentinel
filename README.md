@@ -81,6 +81,7 @@ Grafana (Loki logs + Prometheus graphs)
 * **Локальные и облачные LLM:**
   * **OpenAI-compatible API** — Ollama, vLLM, LM Studio, OpenAI, OpenRouter, DeepSeek и др.
   * **Codex CLI** — отдельный профиль без API-ключа. Кнопка «Войти по ссылке» запускает `codex login --device-auth` и показывает ссылку и код. Сессия хранится в `LOGSENTINEL_CODEX_HOME` и обновляется самим Codex. Кнопка «Исправить в ветке» для такого профиля вызывает `codex exec` в worktree и не использует свой цикл инструментов. Разбор логов остаётся на профиле с API-ключом.
+  * **Cursor CLI** — такой же профиль без API-ключа. Кнопка «Войти через Cursor» запускает `agent login` и показывает ссылку. На macOS сессия общая со связкой ключей команды `agent`. Кнопка «Исправить в ветке» вызывает `agent -p` в worktree. Разбор логов остаётся на профиле с API-ключом.
   * **Anthropic native API** — модели Claude.
   * Два режима анализа: **Agentic Tool Calling** (агент сам ищет и читает код/коммиты) и автоматический **Context-first fallback** для локальных моделей без надёжного function calling.
   * Встроенный **PII / Secret Scrubber** (маскирует JWT, Bearer-токены, пароли в DSN, API-ключи и email перед отправкой во внешнюю LLM).
@@ -119,6 +120,8 @@ LOGSENTINEL_PORT=8085 LOCAL_REPOS_DIR=~/code docker compose up -d --build
 Папка `LOCAL_REPOS_DIR` (по умолчанию `${HOME}/code`) монтируется внутрь контейнера в `/repos` с правом записи. Это нужно, чтобы «Исправить в ветке» могла создать ветку в `.git`. Рабочая копия и текущая ветка при этом не переключаются.
 
 Для профиля Codex CLI в контейнере должен быть исполняемый файл `codex` (`LOGSENTINEL_CODEX_BIN`). Сессия пишется в `/data/codex`.
+
+Для профиля Cursor CLI в контейнере должен быть исполняемый файл `agent` (`LOGSENTINEL_CURSOR_BIN`). Сессия пишется в `/data/cursor`. На macOS вне Docker вход общий с уже выполненным `agent login`.
 
 ### Работа с локальной LLM (Ollama / LM Studio)
 
@@ -179,6 +182,7 @@ make test
    * Добавь подключение к **Grafana** (выбери **Логин и пароль (Viewer OK)** или **Service Account Token**) и проверь кнопкой **«Проверить»**.
    * Добавь **профиль LLM** (есть быстрые пресеты для Ollama, vLLM/LM Studio, OpenAI, OpenRouter, Claude) и нажми **«Проверить LLM»**.
    * Если правку в ветке должна делать другая модель, добавь её кнопкой **«Добавить модель для исправления»** и назначь на проекты. Пустое значение значит «та же, что для разбора».
+   * Для правки через аккаунт Cursor выбери пресет **Cursor**, нажми **«Войти через Cursor»** и открой показанную ссылку.
    * Для задач добавь **Яндекс Трекер**: OAuth-токен, ID организации, очередь и тип задачи.
 2. **Вкладка «Проекты»:**
    * Выбери Grafana и Loki datasource — под полем LogQL автоматически загрузятся лейблы и список сервисов из твоего Loki.
@@ -211,6 +215,8 @@ make test
 | `LOGSENTINEL_LOG_LEVEL` | `info` | Уровень логирования (`info` / `debug`) |
 | `LOGSENTINEL_CODEX_BIN` | `codex` | Исполняемый файл Codex CLI для входа по ссылке |
 | `LOGSENTINEL_CODEX_HOME` | `<DATA_DIR>/codex` | Каталог сессии Codex. Токены остаются здесь и не попадают в интерфейс |
+| `LOGSENTINEL_CURSOR_BIN` | `agent` | Исполняемый файл Cursor CLI для входа через аккаунт |
+| `LOGSENTINEL_CURSOR_HOME` | `<DATA_DIR>/cursor` | Каталог сессии Cursor. На macOS токен остаётся в связке ключей `agent` и не попадает в интерфейс |
 
 ---
 
@@ -223,6 +229,7 @@ internal/
   api/                  # REST API и раздача встроенного SPA
   config/               # Загрузка конфигурации из env
   crypto/               # AES-256-GCM шифрование секретов
+  cursorcli/            # Вход и правка через локальный Cursor CLI (`agent`)
   fingerprint/          # Нормализация логов и дедупликация
   fixagent/             # Агент правки в ветке: выбор репозитория и правки файлов
   grafana/              # Клиент Grafana API (Basic/Session/Token, Loki, Prometheus, Dashboard import)
