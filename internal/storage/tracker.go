@@ -129,6 +129,21 @@ func (s *Store) LatestTrackerConnection(ctx context.Context, includeSecret bool)
 	return c, err
 }
 
+func (s *Store) SetIncidentFix(ctx context.Context, id string, fix model.IncidentFix) (model.Incident, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE incidents SET
+			fix_status=?, fix_branch=?, fix_commit=?, fix_summary=?, fix_error=?, fix_url=?, updated_at=?
+		WHERE id=?`,
+		fix.Status, fix.Branch, fix.Commit, fix.Summary, fix.Error, fix.URL, time.Now().UTC(), id)
+	if err != nil {
+		return model.Incident{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.Incident{}, ErrNotFound
+	}
+	return s.GetIncident(ctx, id)
+}
+
 func (s *Store) SetIncidentTrackerLink(ctx context.Context, id, key, issueURL string) (model.Incident, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE incidents SET tracker_issue_key=?, tracker_issue_url=?, updated_at=? WHERE id=?`,

@@ -466,6 +466,68 @@ func (h *Handle) GitLog(ctx context.Context, filePath string, limit int) (string
 	return out, nil
 }
 
+// ReplaceInFile replaces the single occurrence of old with new. The match must be unique.
+func (h *Handle) ReplaceInFile(filePath, oldText, newText string) (string, error) {
+	if strings.TrimSpace(oldText) == "" {
+		return "", errors.New("old_string is empty")
+	}
+	if oldText == newText {
+		return "", errors.New("old_string and new_string are identical")
+	}
+	rel, err := h.safeRelPath(filePath)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(h.Dir, rel)
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", fmt.Errorf("open %s: %w", rel, err)
+	}
+	if bytes.Contains(data, []byte{0}) {
+		return "", fmt.Errorf("%s looks like a binary file", rel)
+	}
+	text := string(data)
+	count := strings.Count(text, oldText)
+	if count == 0 {
+		return "", fmt.Errorf("old_string was not found in %s", rel)
+	}
+	if count > 1 {
+		return "", fmt.Errorf("old_string matched %d times in %s; include more context so it is unique", count, rel)
+	}
+	updated := strings.Replace(text, oldText, newText, 1)
+	if err := os.WriteFile(full, []byte(updated), 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Updated %s", rel), nil
+}
+
+// WriteFile creates or overwrites a text file inside the repository.
+func (h *Handle) WriteFile(filePath, content string) (string, error) {
+	if len(content) > 256*1024 {
+		return "", errors.New("file is larger than 256KB")
+	}
+	rel, err := h.safeRelPath(filePath)
+	if err != nil {
+		return "", err
+	}
+	base := strings.ToLower(filepath.Base(rel))
+	switch base {
+	case ".env", ".git", "id_rsa", "id_ed25519":
+		return "", fmt.Errorf("refusing to write %s", rel)
+	}
+	if strings.HasPrefix(rel, ".git"+string(filepath.Separator)) || rel == ".git" {
+		return "", errors.New("refusing to write inside .git")
+	}
+	full := filepath.Join(h.Dir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Wrote %s (%d bytes)", rel, len(content)), nil
+}
+
 func (h *Handle) safeRelPath(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	p = strings.TrimPrefix(p, "/")

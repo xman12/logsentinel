@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 
 	"logsentinel/internal/repo"
 	"logsentinel/internal/storage"
@@ -21,6 +22,7 @@ type Server struct {
 	logger    *slog.Logger
 	webFS     fs.FS
 	mux       *http.ServeMux
+	fixRuns   sync.Map
 }
 
 func NewServer(store *storage.Store, repos *repo.Manager, scheduler *worker.Scheduler, logger *slog.Logger, webFS fs.FS) *Server {
@@ -103,6 +105,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/incidents/{id}", s.handleGetIncident)
 	s.mux.HandleFunc("PATCH /api/incidents/{id}/status", s.handleUpdateIncidentStatus)
 	s.mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.handleReanalyzeIncident)
+	s.mux.HandleFunc("POST /api/incidents/{id}/fix", s.handleStartIncidentFix)
 	s.mux.HandleFunc("DELETE /api/incidents/{id}", s.handleDeleteIncident)
 
 	// Yandex Tracker

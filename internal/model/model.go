@@ -166,6 +166,7 @@ type Project struct {
 	HasGitLabToken      bool       `json:"has_gitlab_token"`
 	GitBranch           string     `json:"git_branch"`
 	LLMProfileID        string     `json:"llm_profile_id"`
+	FixLLMProfileID     string     `json:"fix_llm_profile_id,omitempty"`
 	PollIntervalSec     int        `json:"poll_interval_sec"`
 	LookbackMinutes     int        `json:"lookback_minutes"`
 	Enabled             bool       `json:"enabled"`
@@ -342,6 +343,12 @@ type Incident struct {
 	LLMTokensEstimated  bool               `json:"llm_tokens_estimated,omitempty"`
 	TrackerIssueKey     string             `json:"tracker_issue_key,omitempty"`
 	TrackerIssueURL     string             `json:"tracker_issue_url,omitempty"`
+	FixStatus           string             `json:"fix_status,omitempty"`
+	FixBranch           string             `json:"fix_branch,omitempty"`
+	FixCommit           string             `json:"fix_commit,omitempty"`
+	FixSummary          string             `json:"fix_summary,omitempty"`
+	FixError            string             `json:"fix_error,omitempty"`
+	FixURL              string             `json:"fix_url,omitempty"`
 	CreatedAt           time.Time          `json:"created_at"`
 	UpdatedAt           time.Time          `json:"updated_at"`
 }
@@ -372,6 +379,16 @@ type ClearIncidentsRequest struct {
 
 type ClearIncidentsResult struct {
 	Deleted int `json:"deleted"`
+}
+
+// IncidentFix is the latest attempt to patch the incident on its own git branch.
+type IncidentFix struct {
+	Status  string
+	Branch  string
+	Commit  string
+	Summary string
+	Error   string
+	URL     string
 }
 
 type IncidentStats struct {

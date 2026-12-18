@@ -138,6 +138,7 @@ export interface Project {
   has_gitlab_token: boolean;
   git_branch: string;
   llm_profile_id: string;
+  fix_llm_profile_id?: string;
   poll_interval_sec: number;
   lookback_minutes: number;
   enabled: boolean;
@@ -308,6 +309,12 @@ export interface Incident {
   llm_tokens_estimated?: boolean;
   tracker_issue_key?: string;
   tracker_issue_url?: string;
+  fix_status?: '' | 'running' | 'done' | 'error' | string;
+  fix_branch?: string;
+  fix_commit?: string;
+  fix_summary?: string;
+  fix_error?: string;
+  fix_url?: string;
   created_at: string;
   updated_at: string;
 }

@@ -500,6 +500,16 @@ export function IncidentsPage() {
                   <p className="text-xs text-slate-400 line-clamp-2">{inc.root_cause}</p>
                 )}
 
+                {inc.fix_status === 'running' && (
+                  <div className="text-xs text-emerald-300">Агент правит отдельную ветку…</div>
+                )}
+                {inc.fix_status === 'done' && inc.fix_branch && (
+                  <div className="text-xs text-emerald-300">Ветка {inc.fix_branch}</div>
+                )}
+                {inc.fix_status === 'error' && (
+                  <div className="text-xs text-rose-300">Исправление в ветке не удалось</div>
+                )}
+
                 <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">
                   {inc.raw_log}
                 </div>

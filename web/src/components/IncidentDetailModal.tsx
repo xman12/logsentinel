@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -7,6 +7,7 @@ import {
   Code2,
   ExternalLink,
   EyeOff,
+  GitBranch,
   ListPlus,
   RefreshCw,
   RotateCcw,
@@ -33,6 +34,31 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
   const [err, setErr] = useState('');
   const [showSteps, setShowSteps] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (incident.fix_status !== 'running') return;
+    const timer = window.setInterval(() => {
+      void api.getIncident(incident.id).then(onUpdated).catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [incident.id, incident.fix_status, onUpdated]);
+
+  const startFix = async () => {
+    const where = incident.fix_branch
+      ? `Уже есть ветка ${incident.fix_branch}. Создать ещё одну?`
+      : 'Агент создаст отдельную ветку, поправит код по этому инциденту и сделает коммит. Текущая ветка репозитория не переключится.';
+    if (!confirm(where)) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const updated = await api.startIncidentFix(incident.id);
+      onUpdated(updated);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const createInTracker = async () => {
     if (
@@ -246,6 +272,25 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
               <ListPlus className="w-4 h-4" />
               {incident.tracker_issue_key ? 'Ещё задача в Трекере' : 'Создать в Трекере'}
             </button>
+            {incident.fix_url && (
+              <a
+                href={incident.fix_url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-emerald-500/40"
+              >
+                <GitBranch className="w-4 h-4" /> {incident.fix_branch}
+              </a>
+            )}
+            <button
+              type="button"
+              disabled={busy || incident.fix_status === 'running'}
+              onClick={() => void startFix()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50"
+            >
+              <GitBranch className={`w-4 h-4 ${incident.fix_status === 'running' ? 'animate-pulse' : ''}`} />
+              {incident.fix_status === 'running' ? 'Агент правит ветку…' : 'Исправить в ветке'}
+            </button>
             <button
               disabled={busy}
               onClick={remove}
@@ -254,6 +299,31 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
               <Trash2 className="w-4 h-4" /> Удалить
             </button>
           </div>
+
+          {(incident.fix_status === 'running' || incident.fix_status === 'done' || incident.fix_status === 'error') && (
+            <div
+              className={`p-4 rounded-xl border text-sm ${
+                incident.fix_status === 'error'
+                  ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                  : incident.fix_status === 'running'
+                    ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-100'
+                    : 'bg-slate-900 border-slate-700 text-slate-200'
+              }`}
+            >
+              <div className="font-semibold">
+                {incident.fix_status === 'running' && 'Агент правит отдельную ветку'}
+                {incident.fix_status === 'done' && (incident.fix_branch || 'Исправление закоммичено')}
+                {incident.fix_status === 'error' && 'Исправление не удалось'}
+              </div>
+              {incident.fix_commit && (
+                <div className="mt-1 text-xs font-mono text-slate-400">{incident.fix_commit.slice(0, 12)}</div>
+              )}
+              {incident.fix_summary && (
+                <p className="mt-2 whitespace-pre-wrap text-xs text-slate-300">{incident.fix_summary}</p>
+              )}
+              {incident.fix_error && <p className="mt-2 whitespace-pre-wrap text-xs">{incident.fix_error}</p>}
+            </div>
+          )}
 
           {/* Metric Chart (for graph anomaly incidents) */}
           {incident.metric_data && (

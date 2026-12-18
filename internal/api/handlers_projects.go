@@ -43,6 +43,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	if !s.fixLLMExists(w, r, req.FixLLMProfileID) {
+		return
+	}
 	created, err := s.store.CreateProject(r.Context(), req)
 	if err != nil {
 		mapStoreError(w, err)
@@ -61,6 +64,9 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	req.ID = r.PathValue("id")
 	if err := validateProject(req); err != "" {
 		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !s.fixLLMExists(w, r, req.FixLLMProfileID) {
 		return
 	}
 	updated, err := s.store.UpdateProject(r.Context(), req)
@@ -354,4 +360,16 @@ func validateProject(p model.Project) string {
 		return "llm_profile_id is required"
 	}
 	return ""
+}
+
+func (s *Server) fixLLMExists(w http.ResponseWriter, r *http.Request, id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return true
+	}
+	if _, err := s.store.GetLLMProfile(r.Context(), id, false); err != nil {
+		writeError(w, http.StatusBadRequest, "профиль LLM для исправления не найден")
+		return false
+	}
+	return true
 }

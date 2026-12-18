@@ -1,0 +1,278 @@
+package fixagent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"logsentinel/internal/llm"
+	"logsentinel/internal/model"
+	"logsentinel/internal/repo"
+	"logsentinel/internal/scrubber"
+)
+
+const maxSteps = 16
+
+// Outcome is what the model did before git commit.
+type Outcome struct {
+	Summary string
+	Usage   llm.Usage
+	Calls   int
+}
+
+// Run asks the model to edit the worktree. It does not commit or push.
+func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, handle *repo.Handle, inc model.Incident) (Outcome, error) {
+	if handle == nil {
+		return Outcome{}, fmt.Errorf("репозиторий недоступен")
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: systemPrompt},
+		{Role: llm.RoleUser, Content: userPrompt(profile, inc)},
+	}
+	var out Outcome
+	for step := 0; step < maxSteps; step++ {
+		resp, err := provider.Chat(ctx, llm.ChatRequest{
+			Messages:    messages,
+			Tools:       tools(),
+			Temperature: profile.Temperature,
+			MaxTokens:   profile.MaxTokens,
+		})
+		if err != nil {
+			return out, err
+		}
+		out.Calls++
+		out.Usage = out.Usage.Add(resp.Usage)
+		if len(resp.ToolCalls) == 0 {
+			out.Summary = strings.TrimSpace(resp.Content)
+			return out, nil
+		}
+		messages = append(messages, llm.Message{
+			Role:      llm.RoleAssistant,
+			Content:   resp.Content,
+			ToolCalls: resp.ToolCalls,
+		})
+		finished := false
+		for _, tc := range resp.ToolCalls {
+			if tc.Name == "finish" {
+				out.Summary = finishSummary(tc.Arguments, resp.Content)
+				finished = true
+				messages = append(messages, llm.Message{
+					Role:       llm.RoleTool,
+					ToolCallID: tc.ID,
+					ToolName:   tc.Name,
+					Content:    "ok",
+				})
+				continue
+			}
+			result := execute(ctx, handle, tc)
+			messages = append(messages, llm.Message{
+				Role:       llm.RoleTool,
+				ToolCallID: tc.ID,
+				ToolName:   tc.Name,
+				Content:    truncate(result, 6000),
+			})
+		}
+		if finished {
+			return out, nil
+		}
+	}
+	if out.Summary == "" {
+		out.Summary = "Агент остановился по лимиту шагов."
+	}
+	return out, nil
+}
+
+func userPrompt(profile model.LLMProfile, inc model.Incident) string {
+	logText := inc.RawLog
+	if profile.ScrubPII {
+		logText = scrubber.Scrub(logText)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Incident %s\n", inc.ID)
+	if inc.ProjectName != "" {
+		fmt.Fprintf(&b, "Project: %s\n", inc.ProjectName)
+	}
+	fmt.Fprintf(&b, "Severity: %s\nSummary: %s\n\n", inc.Severity, strings.TrimSpace(inc.Summary))
+	if cause := strings.TrimSpace(inc.RootCause); cause != "" {
+		fmt.Fprintf(&b, "Root cause:\n%s\n\n", cause)
+	}
+	if len(inc.RecommendedActions) > 0 {
+		b.WriteString("Suggested actions:\n")
+		for _, act := range inc.RecommendedActions {
+			act = strings.TrimSpace(act)
+			if act != "" {
+				fmt.Fprintf(&b, "- %s\n", act)
+			}
+		}
+		b.WriteString("\n")
+	}
+	if len(inc.Evidence) > 0 {
+		b.WriteString("Code locations from the investigation:\n")
+		for _, ev := range inc.Evidence {
+			if ev.FilePath == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "- %s", ev.FilePath)
+			if ev.StartLine > 0 {
+				fmt.Fprintf(&b, ":%d", ev.StartLine)
+				if ev.EndLine > ev.StartLine {
+					fmt.Fprintf(&b, "-%d", ev.EndLine)
+				}
+			}
+			if ev.Reason != "" {
+				fmt.Fprintf(&b, " — %s", ev.Reason)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+	if logText != "" {
+		fmt.Fprintf(&b, "Log:\n```\n%s\n```\n", truncate(logText, 4000))
+	}
+	b.WriteString("\nFix this bug in the current checkout. Call finish when the edit is ready.")
+	return b.String()
+}
+
+func execute(ctx context.Context, handle *repo.Handle, tc llm.ToolCall) string {
+	var args struct {
+		FilePath   string `json:"file_path"`
+		OldString  string `json:"old_string"`
+		NewString  string `json:"new_string"`
+		Content    string `json:"content"`
+		Query      string `json:"query"`
+		PathFilter string `json:"path_filter"`
+		Prefix     string `json:"prefix"`
+		StartLine  int    `json:"start_line"`
+		EndLine    int    `json:"end_line"`
+	}
+	if len(tc.Arguments) > 0 {
+		if err := json.Unmarshal(tc.Arguments, &args); err != nil {
+			return "Error: invalid tool arguments: " + err.Error()
+		}
+	}
+	var (
+		out string
+		err error
+	)
+	switch tc.Name {
+	case "search_code":
+		out, err = handle.SearchCode(ctx, args.Query, args.PathFilter, 30)
+	case "read_file":
+		out, err = handle.ReadFile(args.FilePath, args.StartLine, args.EndLine)
+	case "list_files":
+		out, err = handle.ListFiles(ctx, args.Prefix, 80)
+	case "replace_in_file":
+		out, err = handle.ReplaceInFile(args.FilePath, args.OldString, args.NewString)
+	case "write_file":
+		out, err = handle.WriteFile(args.FilePath, args.Content)
+	default:
+		return fmt.Sprintf("Error: unknown tool %q", tc.Name)
+	}
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	return out
+}
+
+func finishSummary(raw json.RawMessage, fallback string) string {
+	var args struct {
+		Summary string `json:"summary"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &args) == nil {
+		if s := strings.TrimSpace(args.Summary); s != "" {
+			return s
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "\n…truncated"
+}
+
+func tools() []llm.ToolDefinition {
+	return []llm.ToolDefinition{
+		{
+			Name:        "search_code",
+			Description: "Search the repository for a literal string.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":       map[string]any{"type": "string"},
+					"path_filter": map[string]any{"type": "string"},
+				},
+				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "read_file",
+			Description: "Read a range of lines from a repository file.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"file_path":  map[string]any{"type": "string"},
+					"start_line": map[string]any{"type": "integer"},
+					"end_line":   map[string]any{"type": "integer"},
+				},
+				"required": []string{"file_path"},
+			},
+		},
+		{
+			Name:        "list_files",
+			Description: "List tracked files, optionally under a directory prefix.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"prefix": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "replace_in_file",
+			Description: "Replace one unique exact snippet in a file. old_string must match once.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"file_path":  map[string]any{"type": "string"},
+					"old_string": map[string]any{"type": "string"},
+					"new_string": map[string]any{"type": "string"},
+				},
+				"required": []string{"file_path", "old_string", "new_string"},
+			},
+		},
+		{
+			Name:        "write_file",
+			Description: "Create or overwrite a text file with the full contents.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"file_path": map[string]any{"type": "string"},
+					"content":   map[string]any{"type": "string"},
+				},
+				"required": []string{"file_path", "content"},
+			},
+		},
+		{
+			Name:        "finish",
+			Description: "Stop after the fix is ready. summary is a short explanation in Russian.",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"summary": map[string]any{"type": "string"},
+				},
+				"required": []string{"summary"},
+			},
+		},
+	}
+}
+
+const systemPrompt = `You are a coding agent fixing one production incident.
+The checkout is already a dedicated git branch. Do not switch branches, do not push, and do not change git config.
+Edit only the code required to fix this incident. Do not reformat unrelated files.
+Prefer replace_in_file. old_string must be copied exactly from read_file and must occur once.
+When the fix is ready, call finish with a short Russian summary of the change.
+If you cannot fix it safely, call finish and do not edit files.`

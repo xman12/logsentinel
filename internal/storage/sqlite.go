@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	gitlab_token_enc TEXT NOT NULL DEFAULT '',
 	git_branch TEXT NOT NULL DEFAULT 'main',
 	llm_profile_id TEXT NOT NULL,
+	fix_llm_profile_id TEXT NOT NULL DEFAULT '',
 	poll_interval_sec INTEGER NOT NULL DEFAULT 120,
 	lookback_minutes INTEGER NOT NULL DEFAULT 15,
 	enabled INTEGER NOT NULL DEFAULT 1,
@@ -134,6 +135,12 @@ CREATE TABLE IF NOT EXISTS incidents (
 	llm_model_used TEXT NOT NULL DEFAULT '',
 	tracker_issue_key TEXT NOT NULL DEFAULT '',
 	tracker_issue_url TEXT NOT NULL DEFAULT '',
+	fix_status TEXT NOT NULL DEFAULT '',
+	fix_branch TEXT NOT NULL DEFAULT '',
+	fix_commit TEXT NOT NULL DEFAULT '',
+	fix_summary TEXT NOT NULL DEFAULT '',
+	fix_error TEXT NOT NULL DEFAULT '',
+	fix_url TEXT NOT NULL DEFAULT '',
 	created_at DATETIME NOT NULL,
 	updated_at DATETIME NOT NULL,
 	UNIQUE(project_id, fingerprint),
@@ -176,6 +183,13 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE incidents ADD COLUMN llm_tokens_estimated INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE incidents ADD COLUMN tracker_issue_key TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE incidents ADD COLUMN tracker_issue_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_status TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_branch TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_commit TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_summary TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_error TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE incidents ADD COLUMN fix_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN fix_llm_profile_id TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -578,12 +592,12 @@ func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Proje
 		INSERT INTO projects (
 			id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 			exclude_patterns_json, context_window_sec, context_lines,
-			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id,
+			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, fix_llm_profile_id,
 			poll_interval_sec, lookback_minutes, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID,
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID,
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
@@ -617,12 +631,12 @@ func (s *Store) UpdateProject(ctx context.Context, p model.Project) (model.Proje
 		UPDATE projects SET
 			name=?, grafana_connection_id=?, loki_datasource_uid=?, logql_query=?,
 			exclude_patterns_json=?, context_window_sec=?, context_lines=?,
-			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?,
+			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?, fix_llm_profile_id=?,
 			poll_interval_sec=?, lookback_minutes=?, enabled=?, updated_at=?
 		WHERE id=?`,
 		p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID,
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID,
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.UpdatedAt, p.ID,
 	)
 	if err != nil {
@@ -656,7 +670,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
-		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id,
+		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects ORDER BY created_at DESC`)
@@ -680,7 +694,7 @@ func (s *Store) GetProject(ctx context.Context, id string, includeSecret bool) (
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
-		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id,
+		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects WHERE id=?`, id)
@@ -699,7 +713,7 @@ func scanProject(row scanner, box *crypto.Box, includeSecret bool) (model.Projec
 	err := row.Scan(
 		&p.ID, &p.Name, &p.GrafanaConnectionID, &p.LokiDatasourceUID, &p.LogQLQuery,
 		&excludesJSON, &p.ContextWindowSec, &p.ContextLines,
-		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID,
+		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID, &p.FixLLMProfileID,
 		&p.PollIntervalSec, &p.LookbackMinutes, &enabled, &lastScanAt,
 		&p.LastScanStatus, &p.LastScanError, &p.CreatedAt, &p.UpdatedAt,
 	)
@@ -737,6 +751,7 @@ func applyProjectDefaults(p *model.Project) {
 	if p.GitBranch == "" {
 		p.GitBranch = "main"
 	}
+	p.FixLLMProfileID = strings.TrimSpace(p.FixLLMProfileID)
 	if p.PollIntervalSec < 15 {
 		p.PollIntervalSec = 120
 	}
@@ -757,6 +772,8 @@ const incidentSelectCols = `
 		       COALESCE(i.llm_prompt_tokens, 0), COALESCE(i.llm_completion_tokens, 0), COALESCE(i.llm_total_tokens, 0),
 		       COALESCE(i.llm_calls, 0), COALESCE(i.llm_tokens_estimated, 0),
 		       COALESCE(i.tracker_issue_key, ''), COALESCE(i.tracker_issue_url, ''),
+		       COALESCE(i.fix_status, ''), COALESCE(i.fix_branch, ''), COALESCE(i.fix_commit, ''),
+		       COALESCE(i.fix_summary, ''), COALESCE(i.fix_error, ''), COALESCE(i.fix_url, ''),
 		       i.created_at, i.updated_at
 		FROM incidents i
 		LEFT JOIN projects p ON p.id = i.project_id`
@@ -1094,6 +1111,7 @@ func scanIncident(row scanner) (model.Incident, error) {
 		&inc.AnalysisError, &inc.LLMModelUsed,
 		&inc.LLMPromptTokens, &inc.LLMCompletionTokens, &inc.LLMTotalTokens, &inc.LLMCalls, &tokensEstimated,
 		&inc.TrackerIssueKey, &inc.TrackerIssueURL,
+		&inc.FixStatus, &inc.FixBranch, &inc.FixCommit, &inc.FixSummary, &inc.FixError, &inc.FixURL,
 		&inc.CreatedAt, &inc.UpdatedAt,
 	)
 	if err != nil {

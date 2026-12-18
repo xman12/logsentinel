@@ -284,6 +284,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+  startIncidentFix: (id: string) =>
+    request<Incident>(`/api/incidents/${id}/fix`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   deleteIncident: (id: string) =>
     request<void>(`/api/incidents/${id}`, { method: 'DELETE' }),
   clearIncidents: (body: {

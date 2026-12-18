@@ -78,6 +78,21 @@ func TestStoreCRUDAndEncryption(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	smart, err := store.CreateLLMProfile(ctx, model.LLMProfile{
+		Name: "smart", ProviderType: model.LLMProviderOpenAICompat, BaseURL: "http://llm", Model: "gpt-5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj.FixLLMProfileID = smart.ID
+	if _, err := store.UpdateProject(ctx, proj); err != nil {
+		t.Fatal(err)
+	}
+	gotProj, err := store.GetProject(ctx, proj.ID, false)
+	if err != nil || gotProj.FixLLMProfileID != smart.ID || gotProj.LLMProfileID != prof.ID {
+		t.Fatalf("fix llm profile: %+v err=%v", gotProj, err)
+	}
+
 	inc, err := store.CreateIncident(ctx, model.Incident{
 		ProjectID:   proj.ID,
 		Fingerprint: "fp-abc",

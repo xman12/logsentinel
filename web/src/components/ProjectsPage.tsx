@@ -38,6 +38,7 @@ export function ProjectsPage() {
   const [gitlabToken, setGitlabToken] = useState('');
   const [gitBranch, setGitBranch] = useState('main');
   const [llmId, setLlmId] = useState('');
+  const [fixLlmId, setFixLlmId] = useState('');
   const [pollSec, setPollSec] = useState(120);
   const [lookbackMin, setLookbackMin] = useState(15);
 
@@ -198,6 +199,7 @@ export function ProjectsPage() {
         gitlab_token: gitlabToken,
         git_branch: gitBranch || 'main',
         llm_profile_id: llmId,
+        fix_llm_profile_id: fixLlmId,
         poll_interval_sec: pollSec,
         lookback_minutes: lookbackMin,
         enabled: true,
@@ -256,6 +258,15 @@ export function ProjectsPage() {
   const toggleEnabled = async (p: Project) => {
     await api.updateProject(p.id, { ...p, enabled: !p.enabled });
     await load();
+  };
+
+  const setFixLLM = async (p: Project, profileID: string) => {
+    try {
+      await api.updateProject(p.id, { ...p, fix_llm_profile_id: profileID });
+      await load();
+    } catch (e) {
+      alert((e as Error).message);
+    }
   };
 
   return (
@@ -451,7 +462,7 @@ export function ProjectsPage() {
               </button>
             </div>
             <div className="md:col-span-4">
-              <label className="block text-xs text-slate-400 mb-1">Профиль LLM</label>
+              <label className="block text-xs text-slate-400 mb-1">LLM для разбора</label>
               <select
                 required
                 value={llmId}
@@ -466,6 +477,25 @@ export function ProjectsPage() {
                 ))}
               </select>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">LLM для исправления в ветке</label>
+            <select
+              value={fixLlmId}
+              onChange={(e) => setFixLlmId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm"
+            >
+              <option value="">Та же, что для разбора</option>
+              {llms.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} ({l.model})
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Более сильная модель только для кнопки «Исправить в ветке». Разбор логов остаётся на профиле выше.
+            </p>
           </div>
 
           {previewResult && (
@@ -714,6 +744,21 @@ export function ProjectsPage() {
                   <div className="text-xs font-mono text-slate-500 mt-0.5">
                     GitLab: {p.gitlab_repo_url} ({p.git_branch})
                   </div>
+                  <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    LLM для исправления
+                    <select
+                      value={p.fix_llm_profile_id || ''}
+                      onChange={(e) => void setFixLLM(p, e.target.value)}
+                      className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200"
+                    >
+                      <option value="">Та же, что для разбора</option>
+                      {llms.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name} ({l.model})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
 
                 <div className="flex items-center gap-2">
