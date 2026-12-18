@@ -189,8 +189,9 @@ func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatR
 
 	msg := parsed.Choices[0].Message
 	out := ChatResponse{
-		Content: msg.Content,
-		Model:   parsed.Model,
+		Content:    msg.Content,
+		Model:      parsed.Model,
+		StopReason: parsed.Choices[0].FinishReason,
 	}
 	if out.Model == "" {
 		out.Model = p.model

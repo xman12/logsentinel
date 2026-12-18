@@ -35,6 +35,8 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	var out Outcome
 	var steps []model.AgentStep
 	seen := map[string]int{}
+	budget := profile.MaxTokens
+	emptyReplies := 0
 	report := func() {
 		if onStep == nil {
 			return
@@ -52,7 +54,7 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 			Messages:    messages,
 			Tools:       tools(),
 			Temperature: profile.Temperature,
-			MaxTokens:   profile.MaxTokens,
+			MaxTokens:   budget,
 		})
 		if err != nil {
 			return out, err
@@ -60,13 +62,37 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		out.Calls++
 		out.Usage = out.Usage.Add(resp.Usage)
 		if len(resp.ToolCalls) == 0 {
-			if text := strings.TrimSpace(resp.Content); text != "" {
-				steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
-				report()
+			text := strings.TrimSpace(resp.Content)
+			if text == "" {
+				emptyReplies++
+				if emptyReplies == 1 {
+					note := "Модель вернула пустой ответ. Повторяю запрос."
+					if outputCut(resp, budget) && budget > 0 && budget < 16384 {
+						note = fmt.Sprintf("Ответ обрезан лимитом токенов (%d). Повторяю с большим лимитом.", budget)
+						budget *= 2
+						if budget > 16384 {
+							budget = 16384
+						}
+					}
+					steps = append(steps, model.AgentStep{Tool: "лимит", OutputPreview: note})
+					report()
+					messages = append(messages, llm.Message{
+						Role:    llm.RoleUser,
+						Content: "Your previous reply was empty, so no edit was made. Continue now: call replace_in_file or write_file, or call finish and explain why in Russian. Do not reply with empty content.",
+					})
+					continue
+				}
+				return out, emptyReplyError(resp, budget)
 			}
-			out.Summary = strings.TrimSpace(resp.Content)
+			steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
+			report()
+			out.Summary = text
+			if outputCut(resp, budget) {
+				out.Summary += "\n\nОтвет модели обрезан лимитом выходных токенов."
+			}
 			return out, nil
 		}
+		emptyReplies = 0
 		if text := strings.TrimSpace(resp.Content); text != "" {
 			steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
 		}
@@ -121,13 +147,16 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		Messages:    messages,
 		Tools:       editTools(),
 		Temperature: profile.Temperature,
-		MaxTokens:   profile.MaxTokens,
+		MaxTokens:   budget,
 	})
 	if err != nil {
 		return out, err
 	}
 	out.Calls++
 	out.Usage = out.Usage.Add(resp.Usage)
+	if strings.TrimSpace(resp.Content) == "" && len(resp.ToolCalls) == 0 {
+		return out, emptyReplyError(resp, budget)
+	}
 	if text := strings.TrimSpace(resp.Content); text != "" && len(resp.ToolCalls) == 0 {
 		out.Summary = text
 		steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
@@ -161,6 +190,25 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	steps = append(steps, model.AgentStep{Tool: "лимит", OutputPreview: out.Summary})
 	report()
 	return out, nil
+}
+
+func outputCut(resp llm.ChatResponse, budget int) bool {
+	switch strings.ToLower(strings.TrimSpace(resp.StopReason)) {
+	case "length", "max_tokens", "max_output_tokens":
+		return true
+	}
+	return budget > 0 && resp.Usage.CompletionTokens > 0 && resp.Usage.CompletionTokens >= budget
+}
+
+func emptyReplyError(resp llm.ChatResponse, budget int) error {
+	limit := budget
+	if limit <= 0 {
+		limit = 2048
+	}
+	if outputCut(resp, budget) {
+		return fmt.Errorf("модель обрезала ответ по лимиту выходных токенов (max_tokens=%d) и не успела вызвать правку файла. Увеличьте max_tokens у профиля для исправления: для reasoning-моделей нужно 8192 или больше", limit)
+	}
+	return fmt.Errorf("модель вернула пустой ответ и не вызвала правку файла. Это не лимит шагов и не лимит времени. Обычно max_tokens (%d) съедается рассуждением модели или контекст уже полный. Увеличьте max_tokens у профиля для исправления", limit)
 }
 
 func repeatedRead(tc llm.ToolCall, seen map[string]int) bool {

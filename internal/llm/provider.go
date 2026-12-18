@@ -66,6 +66,8 @@ type ChatResponse struct {
 	ToolCalls []ToolCall
 	Model     string
 	Usage     Usage
+	// StopReason is the provider's finish reason, such as "length" or "max_tokens".
+	StopReason string
 }
 
 type Provider interface {

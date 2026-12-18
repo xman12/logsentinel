@@ -72,7 +72,7 @@ func (p *OpenAICompatProvider) chatResponses(ctx context.Context, req ChatReques
 	if parsed.Error != nil && parsed.Error.Message != "" {
 		return ChatResponse{}, fmt.Errorf("LLM error: %s", parsed.Error.Message)
 	}
-	out := ChatResponse{Model: parsed.Model}
+	out := ChatResponse{Model: parsed.Model, StopReason: parsed.stopReason()}
 	if out.Model == "" {
 		out.Model = p.model
 	}
@@ -112,6 +112,9 @@ func (p *OpenAICompatProvider) chatResponses(ctx context.Context, req ChatReques
 		}
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {
+		if out.StopReason != "" {
+			return out, nil
+		}
 		return ChatResponse{}, fmt.Errorf("LLM returned an empty response")
 	}
 	return out, nil
@@ -160,8 +163,22 @@ func responsesInput(messages []Message) []any {
 	return input
 }
 
+func (b responsesBody) stopReason() string {
+	if b.IncompleteDetails != nil && strings.TrimSpace(b.IncompleteDetails.Reason) != "" {
+		return b.IncompleteDetails.Reason
+	}
+	if b.Status == "incomplete" {
+		return "incomplete"
+	}
+	return ""
+}
+
 type responsesBody struct {
-	Model  string `json:"model"`
+	Model             string `json:"model"`
+	Status            string `json:"status"`
+	IncompleteDetails *struct {
+		Reason string `json:"reason"`
+	} `json:"incomplete_details"`
 	Output []struct {
 		Type      string `json:"type"`
 		Name      string `json:"name"`

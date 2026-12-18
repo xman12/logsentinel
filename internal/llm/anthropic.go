@@ -77,7 +77,8 @@ type anthropicResp struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage,omitempty"`
-	Error *struct {
+	StopReason string `json:"stop_reason"`
+	Error      *struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 	} `json:"error,omitempty"`
@@ -217,9 +218,10 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 		outModel = p.model
 	}
 	out := ChatResponse{
-		Content:   strings.Join(textParts, "\n"),
-		ToolCalls: calls,
-		Model:     outModel,
+		Content:    strings.Join(textParts, "\n"),
+		ToolCalls:  calls,
+		Model:      outModel,
+		StopReason: parsed.StopReason,
 	}
 	if parsed.Usage != nil {
 		out.Usage = Usage{
