@@ -15,8 +15,9 @@ services:
       LOGSENTINEL_ENCRYPTION_KEY: "${LOGSENTINEL_ENCRYPTION_KEY:-}"
     volumes:
       - logsentinel_data:/data
-      # Read-only mount of local projects folder (override with LOCAL_REPOS_DIR=/path/to/projects)
-      - "${LOCAL_REPOS_DIR:-${HOME}/code}:/repos:ro"
+      # Writable mount: «Исправить в ветке» creates a branch in the project .git
+      # and does not switch the current checkout. Override with LOCAL_REPOS_DIR.
+      - "${LOCAL_REPOS_DIR:-${HOME}/code}:/repos"
     # Allows reaching local Ollama/LM Studio running on the host via http://host.docker.internal:11434/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"

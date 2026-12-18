@@ -93,6 +93,22 @@ func TestStoreCRUDAndEncryption(t *testing.T) {
 		t.Fatalf("fix llm profile: %+v err=%v", gotProj, err)
 	}
 
+	other, err := store.CreateProject(ctx, model.Project{
+		Name: "payments", GrafanaConnectionID: gc.ID, LokiDatasourceUID: "loki-1",
+		LogQLQuery: `{app="payments"}`, GitLabRepoURL: "https://gitlab.com/acme/payments.git", LLMProfileID: prof.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotProj.RelatedProjectIDs = []string{other.ID, gotProj.ID, other.ID}
+	if _, err := store.UpdateProject(ctx, gotProj); err != nil {
+		t.Fatal(err)
+	}
+	gotProj, err = store.GetProject(ctx, proj.ID, false)
+	if err != nil || len(gotProj.RelatedProjectIDs) != 1 || gotProj.RelatedProjectIDs[0] != other.ID {
+		t.Fatalf("related projects: %+v err=%v", gotProj.RelatedProjectIDs, err)
+	}
+
 	inc, err := store.CreateIncident(ctx, model.Incident{
 		ProjectID:   proj.ID,
 		Fingerprint: "fp-abc",

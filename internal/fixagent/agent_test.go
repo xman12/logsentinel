@@ -46,7 +46,7 @@ func TestRunReplacesFileAndFinishes(t *testing.T) {
 	}}
 	out, err := Run(context.Background(), provider, model.LLMProfile{}, handle, model.Incident{
 		ID: "inc-1", Summary: "неверная версия", RawLog: "version mismatch",
-	})
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

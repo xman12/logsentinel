@@ -139,6 +139,7 @@ export interface Project {
   git_branch: string;
   llm_profile_id: string;
   fix_llm_profile_id?: string;
+  related_project_ids?: string[];
   poll_interval_sec: number;
   lookback_minutes: number;
   enabled: boolean;

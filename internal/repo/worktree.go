@@ -69,7 +69,7 @@ func (m *Manager) BeginFixBranch(ctx context.Context, projectID, repoURL, token,
 		return nil, err
 	}
 	if _, err := runGit(ctx, root, token, "worktree", "add", "-b", branch, workDir, start); err != nil {
-		return nil, fmt.Errorf("не удалось создать ветку %s: %w", branch, err)
+		return nil, explainFixBranchError(branch, root, err)
 	}
 
 	web := ""
@@ -181,6 +181,14 @@ func uniqueBranch(ctx context.Context, root, branch string) (string, error) {
 		candidate = fmt.Sprintf("%s-%d", branch, n)
 	}
 	return "", fmt.Errorf("слишком много веток с именем %s", branch)
+}
+
+func explainFixBranchError(branch, root string, err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "Read-only file system") || strings.Contains(strings.ToLower(msg), "read-only") {
+		return fmt.Errorf("не удалось создать ветку %s: каталог %s смонтирован только для чтения. Уберите :ro у тома /repos в docker-compose.yml и выполните docker compose up -d. Текущая ветка проекта при этом не переключается: %w", branch, root, err)
+	}
+	return fmt.Errorf("не удалось создать ветку %s: %w", branch, err)
 }
 
 func sanitizeBranch(branch string) string {

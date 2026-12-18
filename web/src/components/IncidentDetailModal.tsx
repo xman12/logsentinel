@@ -46,7 +46,7 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
   const startFix = async () => {
     const where = incident.fix_branch
       ? `Уже есть ветка ${incident.fix_branch}. Создать ещё одну?`
-      : 'Агент создаст отдельную ветку, поправит код по этому инциденту и сделает коммит. Текущая ветка репозитория не переключится.';
+      : 'Агент выберет репозиторий: если лог связан с другим проектом, ветка будет создана там. Текущая ветка репозитория не переключится.';
     if (!confirm(where)) return;
     setBusy(true);
     setErr('');

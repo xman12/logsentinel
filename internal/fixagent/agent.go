@@ -22,13 +22,13 @@ type Outcome struct {
 }
 
 // Run asks the model to edit the worktree. It does not commit or push.
-func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, handle *repo.Handle, inc model.Incident) (Outcome, error) {
+func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, handle *repo.Handle, inc model.Incident, repoNote string) (Outcome, error) {
 	if handle == nil {
 		return Outcome{}, fmt.Errorf("репозиторий недоступен")
 	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemPrompt},
-		{Role: llm.RoleUser, Content: userPrompt(profile, inc)},
+		{Role: llm.RoleUser, Content: userPrompt(profile, inc, repoNote)},
 	}
 	var out Outcome
 	for step := 0; step < maxSteps; step++ {
@@ -83,12 +83,15 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	return out, nil
 }
 
-func userPrompt(profile model.LLMProfile, inc model.Incident) string {
+func userPrompt(profile model.LLMProfile, inc model.Incident, repoNote string) string {
 	logText := inc.RawLog
 	if profile.ScrubPII {
 		logText = scrubber.Scrub(logText)
 	}
 	var b strings.Builder
+	if note := strings.TrimSpace(repoNote); note != "" {
+		fmt.Fprintf(&b, "%s\n\n", note)
+	}
 	fmt.Fprintf(&b, "Incident %s\n", inc.ID)
 	if inc.ProjectName != "" {
 		fmt.Fprintf(&b, "Project: %s\n", inc.ProjectName)
@@ -272,6 +275,7 @@ func tools() []llm.ToolDefinition {
 
 const systemPrompt = `You are a coding agent fixing one production incident.
 The checkout is already a dedicated git branch. Do not switch branches, do not push, and do not change git config.
+The log may come from another service. Edit this checkout: it is the repository chosen for the fix.
 Edit only the code required to fix this incident. Do not reformat unrelated files.
 Prefer replace_in_file. old_string must be copied exactly from read_file and must occur once.
 When the fix is ready, call finish with a short Russian summary of the change.

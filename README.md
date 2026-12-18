@@ -73,7 +73,7 @@ Grafana (Loki logs + Prometheus graphs)
   * При аномалии автоматически подтягиваются коррелированные логи из Loki за окно инцидента и запускается разбор по коду и свежим коммитам (`git log`).
   * Встроенный SVG-график прямо в карточке инцидента.
 * **Доступ к исходному коду:**
-  * **Локальная папка** (в Docker монтируется как read-only volume `/repos:ro`) — работает без GitLab-токена и даже без `.git`.
+  * **Локальная папка** (в Docker монтируется в `/repos`) — работает без GitLab-токена и даже без `.git`. Для кнопки «Исправить в ветке» каталог должен быть доступен на запись: сервис создаёт ветку в `.git` и не переключает текущую ветку.
   * **GitLab** (`gitlab.com` и self-hosted) по HTTPS + Personal/Project Access Token (`read_repository`). Токен передаётся эфемерно и не сохраняется в `.git/config`.
 * **Локальные и облачные LLM:**
   * **OpenAI-compatible API** — Ollama, vLLM, LM Studio, OpenAI, OpenRouter, DeepSeek и др.
@@ -103,7 +103,7 @@ docker compose up -d --build
 LOGSENTINEL_PORT=8085 LOCAL_REPOS_DIR=~/code docker compose up -d --build
 ```
 
-Папка `LOCAL_REPOS_DIR` (по умолчанию `${HOME}/code`) монтируется внутрь контейнера в `/repos` в режиме **read-only**.
+Папка `LOCAL_REPOS_DIR` (по умолчанию `${HOME}/code`) монтируется внутрь контейнера в `/repos` с правом записи. Это нужно, чтобы «Исправить в ветке» могла создать ветку в `.git`. Рабочая копия и текущая ветка при этом не переключаются.
 
 ### Работа с локальной LLM (Ollama / LM Studio)
 
@@ -186,7 +186,7 @@ make test
 | `LOGSENTINEL_DB_PATH` | `<DATA_DIR>/logsentinel.db` | Путь к файлу SQLite |
 | `LOGSENTINEL_REPOS_DIR` | `<DATA_DIR>/repos` | Директория кэша удалённых GitLab-репозиториев |
 | `LOGSENTINEL_LOCAL_REPOS_DIR` | `/repos` | Корневая папка для списка локальных репозиториев в UI |
-| `LOCAL_REPOS_DIR` | `${HOME}/code` | Папка хоста, монтируемая в `/repos:ro` в `docker-compose.yml` |
+| `LOCAL_REPOS_DIR` | `${HOME}/code` | Папка хоста, монтируемая в `/repos` в `docker-compose.yml` |
 | `LOGSENTINEL_ENCRYPTION_KEY` | *(автогенерация)* | Свой ключ шифрования секретов (AES-256-GCM) |
 | `LOGSENTINEL_LOG_LEVEL` | `info` | Уровень логирования (`info` / `debug`) |
 

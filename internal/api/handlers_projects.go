@@ -46,6 +46,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if !s.fixLLMExists(w, r, req.FixLLMProfileID) {
 		return
 	}
+	if !s.relatedProjectsExist(w, r, req.ID, req.RelatedProjectIDs) {
+		return
+	}
 	created, err := s.store.CreateProject(r.Context(), req)
 	if err != nil {
 		mapStoreError(w, err)
@@ -67,6 +70,9 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.fixLLMExists(w, r, req.FixLLMProfileID) {
+		return
+	}
+	if !s.relatedProjectsExist(w, r, req.ID, req.RelatedProjectIDs) {
 		return
 	}
 	updated, err := s.store.UpdateProject(r.Context(), req)
@@ -360,6 +366,25 @@ func validateProject(p model.Project) string {
 		return "llm_profile_id is required"
 	}
 	return ""
+}
+
+func (s *Server) relatedProjectsExist(w http.ResponseWriter, r *http.Request, selfID string, ids []string) bool {
+	seen := map[string]struct{}{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || id == selfID {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if _, err := s.store.GetProject(r.Context(), id, false); err != nil {
+			writeError(w, http.StatusBadRequest, "связанный проект не найден")
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) fixLLMExists(w http.ResponseWriter, r *http.Request, id string) bool {

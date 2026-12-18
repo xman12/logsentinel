@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,14 @@ func TestBeginFixBranchLeavesCurrentBranch(t *testing.T) {
 	t.Cleanup(func() { again.Cleanup(context.Background(), true) })
 	if again.Branch != "fix/logsentinel-abcd-2" {
 		t.Fatalf("second branch: %s", again.Branch)
+	}
+}
+
+func TestExplainFixBranchErrorNamesReadOnlyMount(t *testing.T) {
+	err := explainFixBranchError("fix/logsentinel-b0b9eae3", "/repos/navigation-bff", fmt.Errorf("exit status 255: Read-only file system"))
+	msg := err.Error()
+	if !strings.Contains(msg, "только для чтения") || !strings.Contains(msg, "docker compose up -d") {
+		t.Fatal(msg)
 	}
 }
 

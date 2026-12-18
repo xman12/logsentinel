@@ -167,6 +167,7 @@ type Project struct {
 	GitBranch           string     `json:"git_branch"`
 	LLMProfileID        string     `json:"llm_profile_id"`
 	FixLLMProfileID     string     `json:"fix_llm_profile_id,omitempty"`
+	RelatedProjectIDs   []string   `json:"related_project_ids"`
 	PollIntervalSec     int        `json:"poll_interval_sec"`
 	LookbackMinutes     int        `json:"lookback_minutes"`
 	Enabled             bool       `json:"enabled"`

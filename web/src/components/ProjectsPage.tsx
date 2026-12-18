@@ -39,6 +39,7 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
   const [gitBranch, setGitBranch] = useState('main');
   const [llmId, setLlmId] = useState('');
   const [fixLlmId, setFixLlmId] = useState('');
+  const [relatedIds, setRelatedIds] = useState<string[]>([]);
   const [pollSec, setPollSec] = useState(120);
   const [lookbackMin, setLookbackMin] = useState(15);
 
@@ -200,11 +201,13 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
         git_branch: gitBranch || 'main',
         llm_profile_id: llmId,
         fix_llm_profile_id: fixLlmId,
+        related_project_ids: relatedIds,
         poll_interval_sec: pollSec,
         lookback_minutes: lookbackMin,
         enabled: true,
       });
       setName('');
+      setRelatedIds([]);
       setGitlabUrl('');
       setGitlabToken('');
       setExcludesText('');
@@ -258,6 +261,15 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
   const toggleEnabled = async (p: Project) => {
     await api.updateProject(p.id, { ...p, enabled: !p.enabled });
     await load();
+  };
+
+  const setRelated = async (p: Project, ids: string[]) => {
+    try {
+      await api.updateProject(p.id, { ...p, related_project_ids: ids });
+      await load();
+    } catch (e) {
+      alert((e as Error).message);
+    }
   };
 
   const setFixLLM = async (p: Project, profileID: string) => {
@@ -504,6 +516,37 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                 </>
               )}
             </p>
+          </div>
+
+          <div>
+            <div className="text-xs text-slate-400 mb-1">Связанные проекты</div>
+            <p className="text-[11px] text-slate-500 mb-2">
+              Лог этого сервиса может быть симптомом сбоя в другом. Тогда ветка создаётся в репозитории связанного проекта. Связь учитывается в обе стороны.
+            </p>
+            {projects.length === 0 ? (
+              <p className="text-[11px] text-slate-500">Связать можно после того, как появится второй проект.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {projects.map((project) => (
+                  <label
+                    key={project.id}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={relatedIds.includes(project.id)}
+                      onChange={(e) =>
+                        setRelatedIds((prev) =>
+                          e.target.checked ? [...prev, project.id] : prev.filter((id) => id !== project.id)
+                        )
+                      }
+                      className="rounded accent-indigo-500"
+                    />
+                    {project.name}
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
 
           {previewResult && (
@@ -780,6 +823,40 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                       >
                         Добавить модель
                       </button>
+                    )}
+                  </div>
+                  <div className="mt-2">
+                    <div className="text-xs text-slate-400 mb-1">Если ошибка в другом проекте, править код в</div>
+                    {projects.filter((other) => other.id !== p.id).length === 0 ? (
+                      <p className="text-[11px] text-slate-500">Других проектов нет.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {projects
+                          .filter((other) => other.id !== p.id)
+                          .map((other) => {
+                            const checked = (p.related_project_ids || []).includes(other.id);
+                            return (
+                              <label
+                                key={other.id}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const current = p.related_project_ids || [];
+                                    const next = checked
+                                      ? current.filter((id) => id !== other.id)
+                                      : [...current, other.id];
+                                    void setRelated(p, next);
+                                  }}
+                                  className="rounded accent-indigo-500"
+                                />
+                                {other.name}
+                              </label>
+                            );
+                          })}
+                      </div>
                     )}
                   </div>
                 </div>

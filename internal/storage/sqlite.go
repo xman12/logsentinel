@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	git_branch TEXT NOT NULL DEFAULT 'main',
 	llm_profile_id TEXT NOT NULL,
 	fix_llm_profile_id TEXT NOT NULL DEFAULT '',
+	related_project_ids TEXT NOT NULL DEFAULT '[]',
 	poll_interval_sec INTEGER NOT NULL DEFAULT 120,
 	lookback_minutes INTEGER NOT NULL DEFAULT 15,
 	enabled INTEGER NOT NULL DEFAULT 1,
@@ -190,6 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE incidents ADD COLUMN fix_error TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE incidents ADD COLUMN fix_url TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN fix_llm_profile_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN related_project_ids TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -592,12 +594,12 @@ func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Proje
 		INSERT INTO projects (
 			id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 			exclude_patterns_json, context_window_sec, context_lines,
-			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, fix_llm_profile_id,
+			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, fix_llm_profile_id, related_project_ids,
 			poll_interval_sec, lookback_minutes, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID,
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs),
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
@@ -631,12 +633,12 @@ func (s *Store) UpdateProject(ctx context.Context, p model.Project) (model.Proje
 		UPDATE projects SET
 			name=?, grafana_connection_id=?, loki_datasource_uid=?, logql_query=?,
 			exclude_patterns_json=?, context_window_sec=?, context_lines=?,
-			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?, fix_llm_profile_id=?,
+			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?, fix_llm_profile_id=?, related_project_ids=?,
 			poll_interval_sec=?, lookback_minutes=?, enabled=?, updated_at=?
 		WHERE id=?`,
 		p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID,
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs),
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.UpdatedAt, p.ID,
 	)
 	if err != nil {
@@ -671,6 +673,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
 		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
+		       COALESCE(related_project_ids, '[]'),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects ORDER BY created_at DESC`)
@@ -695,6 +698,7 @@ func (s *Store) GetProject(ctx context.Context, id string, includeSecret bool) (
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
 		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
+		       COALESCE(related_project_ids, '[]'),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects WHERE id=?`, id)
@@ -707,13 +711,13 @@ func (s *Store) GetProject(ctx context.Context, id string, includeSecret bool) (
 
 func scanProject(row scanner, box *crypto.Box, includeSecret bool) (model.Project, error) {
 	var p model.Project
-	var excludesJSON, encToken string
+	var excludesJSON, encToken, relatedJSON string
 	var enabled int
 	var lastScanAt sql.NullTime
 	err := row.Scan(
 		&p.ID, &p.Name, &p.GrafanaConnectionID, &p.LokiDatasourceUID, &p.LogQLQuery,
 		&excludesJSON, &p.ContextWindowSec, &p.ContextLines,
-		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID, &p.FixLLMProfileID,
+		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID, &p.FixLLMProfileID, &relatedJSON,
 		&p.PollIntervalSec, &p.LookbackMinutes, &enabled, &lastScanAt,
 		&p.LastScanStatus, &p.LastScanError, &p.CreatedAt, &p.UpdatedAt,
 	)
@@ -728,6 +732,7 @@ func scanProject(row scanner, box *crypto.Box, includeSecret bool) (model.Projec
 	}
 	p.ExcludePatterns = []string{}
 	_ = json.Unmarshal([]byte(excludesJSON), &p.ExcludePatterns)
+	p.RelatedProjectIDs = decodeRelatedProjects(relatedJSON)
 	if includeSecret && encToken != "" && box != nil {
 		dec, err := box.Decrypt(encToken)
 		if err != nil {
@@ -752,6 +757,7 @@ func applyProjectDefaults(p *model.Project) {
 		p.GitBranch = "main"
 	}
 	p.FixLLMProfileID = strings.TrimSpace(p.FixLLMProfileID)
+	p.RelatedProjectIDs = normalizeRelatedProjects(p.RelatedProjectIDs, p.ID)
 	if p.PollIntervalSec < 15 {
 		p.PollIntervalSec = 120
 	}
@@ -759,6 +765,46 @@ func applyProjectDefaults(p *model.Project) {
 		p.LookbackMinutes = 15
 	}
 	p.GitLabRepoURL = strings.TrimSpace(p.GitLabRepoURL)
+}
+
+func normalizeRelatedProjects(ids []string, selfID string) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || id == selfID {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func encodeRelatedProjects(ids []string) string {
+	if ids == nil {
+		ids = []string{}
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return "[]"
+	}
+	return string(raw)
+}
+
+func decodeRelatedProjects(raw string) []string {
+	out := []string{}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	_ = json.Unmarshal([]byte(raw), &out)
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // --- Incidents ---
