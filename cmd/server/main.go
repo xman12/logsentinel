@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"logsentinel/internal/api"
+	"logsentinel/internal/codex"
 	"logsentinel/internal/config"
 	"logsentinel/internal/crypto"
 	"logsentinel/internal/notifier"
@@ -52,6 +53,7 @@ func main() {
 	}
 
 	apiServer := api.NewServer(store, repoMgr, sched, logger, webFS)
+	apiServer.SetCodex(codex.New(cfg.CodexBin, cfg.CodexHome))
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,

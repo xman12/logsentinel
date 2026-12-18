@@ -16,6 +16,8 @@ func NewProviderFromProfile(p model.LLMProfile) (Provider, error) {
 		return NewOpenAICompatProvider(baseURL, p.APIKey, p.Model, p.TimeoutSec), nil
 	case model.LLMProviderAnthropic:
 		return NewAnthropicProvider(p.BaseURL, p.APIKey, p.Model, p.TimeoutSec), nil
+	case model.LLMProviderCodexCLI:
+		return nil, fmt.Errorf("профиль Codex CLI входит по ссылке и правит код через Codex. Для разбора логов выберите профиль с API-ключом")
 	default:
 		return nil, fmt.Errorf("unsupported llm provider type: %s", p.ProviderType)
 	}

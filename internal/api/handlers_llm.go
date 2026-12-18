@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -23,12 +24,9 @@ func (s *Server) handleCreateLLMProfile(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Model) == "" {
-		writeError(w, http.StatusBadRequest, "name and model are required")
+	if err := validateLLMProfile(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	if req.ProviderType == "" {
-		req.ProviderType = model.LLMProviderOpenAICompat
 	}
 	created, err := s.store.CreateLLMProfile(r.Context(), req)
 	if err != nil {
@@ -46,8 +44,8 @@ func (s *Server) handleUpdateLLMProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	req.ID = r.PathValue("id")
-	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Model) == "" {
-		writeError(w, http.StatusBadRequest, "name and model are required")
+	if err := validateLLMProfile(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	updated, err := s.store.UpdateLLMProfile(r.Context(), req)
@@ -67,10 +65,34 @@ func (s *Server) handleDeleteLLMProfile(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func validateLLMProfile(req *model.LLMProfile) error {
+	if strings.TrimSpace(req.Name) == "" {
+		return fmt.Errorf("name is required")
+	}
+	if req.ProviderType == "" {
+		req.ProviderType = model.LLMProviderOpenAICompat
+	}
+	if req.ProviderType == model.LLMProviderCodexCLI {
+		req.APIKey = ""
+		req.BaseURL = ""
+		req.IsLocal = false
+		req.Model = strings.TrimSpace(req.Model)
+		return nil
+	}
+	if strings.TrimSpace(req.Model) == "" {
+		return fmt.Errorf("name and model are required")
+	}
+	return nil
+}
+
 func (s *Server) handleTestLLMDirect(w http.ResponseWriter, r *http.Request) {
 	var req model.LLMProfile
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	if req.ProviderType == model.LLMProviderCodexCLI {
+		s.writeCodexTest(w, r)
 		return
 	}
 	provider, err := llm.NewProviderFromProfile(req)
@@ -90,6 +112,10 @@ func (s *Server) handleTestLLMSaved(w http.ResponseWriter, r *http.Request) {
 	prof, err := s.store.GetLLMProfile(r.Context(), r.PathValue("id"), true)
 	if err != nil {
 		mapStoreError(w, err)
+		return
+	}
+	if prof.ProviderType == model.LLMProviderCodexCLI {
+		s.writeCodexTest(w, r)
 		return
 	}
 	provider, err := llm.NewProviderFromProfile(prof)

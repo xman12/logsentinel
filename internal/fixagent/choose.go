@@ -27,6 +27,38 @@ type Choice struct {
 	Calls     int
 }
 
+// ChooseByCause picks a repository from the root-cause text when no chat model
+// is available, for example a Codex CLI profile.
+func ChooseByCause(inc model.Incident, candidates []RepoCandidate, fallbackID string) Choice {
+	if len(candidates) == 0 {
+		return Choice{}
+	}
+	if fallbackID == "" {
+		fallbackID = candidates[0].ID
+	}
+	if len(candidates) == 1 {
+		return Choice{ProjectID: candidates[0].ID, Reason: "других связанных репозиториев нет"}
+	}
+	id, reason := alignChoiceWithCause(authorityText(inc), candidates, fallbackID, "правка в проекте с логом")
+	if id == "" {
+		id = fallbackID
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "правка в проекте с логом"
+	}
+	return Choice{ProjectID: id, Reason: reason}
+}
+
+// CodexPrompt is the task given to `codex exec` inside the fix worktree.
+func CodexPrompt(profile model.LLMProfile, inc model.Incident, repoNote string) string {
+	return userPrompt(profile, inc, repoNote) + `
+
+You are already in the repository checkout that should be changed.
+Edit the files needed for this incident. Do not commit, do not push, and do not change git config.
+When the edit is ready, reply with a short Russian summary of what changed.
+If you cannot fix it safely, do not change files and explain why in Russian.`
+}
+
 // ChooseProject picks the repository to edit. A single candidate is returned
 // without a model call. An unusable model answer falls back to fallbackID.
 func ChooseProject(ctx context.Context, provider llm.Provider, profile model.LLMProfile, inc model.Incident, candidates []RepoCandidate, fallbackID string) (Choice, error) {

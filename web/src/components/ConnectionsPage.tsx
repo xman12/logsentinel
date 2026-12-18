@@ -14,6 +14,7 @@ import { api } from '../api';
 import type {
   GrafanaAuthType,
   GrafanaConnection,
+  CodexLoginStatus,
   LLMProfile,
   LLMProviderType,
   LokiDatasource,
@@ -75,6 +76,9 @@ export function ConnectionsPage({
   const [tTest, setTTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const [tBusy, setTBusy] = useState(false);
   const [editingTracker, setEditingTracker] = useState<TrackerConnection | null>(null);
+  const [codex, setCodex] = useState<CodexLoginStatus | null>(null);
+  const [codexBusy, setCodexBusy] = useState(false);
+  const [codexWatch, setCodexWatch] = useState(0);
 
   const load = async () => {
     const [g, l, t, p] = await Promise.all([
@@ -92,7 +96,9 @@ export function ConnectionsPage({
 
   const llmLabel = (id?: string) => {
     const profile = llms.find((item) => item.id === id);
-    return profile ? `${profile.name} (${profile.model})` : 'не задана';
+    if (!profile) return 'не задана';
+    if (profile.provider_type === 'codex_cli') return `${profile.name} (Codex CLI)`;
+    return `${profile.name} (${profile.model})`;
   };
 
   const startFixModelForm = () => {
@@ -126,13 +132,36 @@ export function ConnectionsPage({
   }, []);
 
   useEffect(() => {
+    if (lProvider !== 'codex_cli') return;
+    let cancel = false;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const status = await api.codexStatus();
+        if (cancel) return;
+        setCodex(status);
+        timer = window.setTimeout(tick, status.pending ? 2000 : 15000);
+      } catch (err) {
+        if (!cancel) {
+          setCodex({ logged_in: false, pending: false, error: (err as Error).message });
+        }
+      }
+    };
+    void tick();
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, [lProvider, codexWatch]);
+
+  useEffect(() => {
     if (!startFixModel || !projectsReady || openedFixForm.current) return;
     openedFixForm.current = true;
     startFixModelForm();
     onStartFixModelHandled?.();
   }, [startFixModel, projectsReady]);
 
-  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
+  const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'codex-cli' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
     setLTest(null);
     if (preset === 'ollama') {
       setLName('Local Ollama');
@@ -167,6 +196,15 @@ export function ConnectionsPage({
       setLBaseUrl('https://api.openai.com/v1');
       setLModel('gpt-5.3-codex');
       setLUseTools(true);
+      setLScrubPii(true);
+    } else if (preset === 'codex-cli') {
+      setLName('Codex');
+      setLProvider('codex_cli');
+      setLLocal(false);
+      setLBaseUrl('');
+      setLModel('');
+      setLApiKey('');
+      setLUseTools(false);
       setLScrubPii(true);
     } else if (preset === 'gemini') {
       setLName('Google Gemini');
@@ -320,6 +358,30 @@ export function ConnectionsPage({
     }
   };
 
+  const startCodexLogin = async () => {
+    setCodexBusy(true);
+    try {
+      setCodex(await api.codexLogin());
+      setCodexWatch((value) => value + 1);
+    } catch (err) {
+      setCodex({ logged_in: false, pending: false, error: (err as Error).message });
+    } finally {
+      setCodexBusy(false);
+    }
+  };
+
+  const logoutCodex = async () => {
+    setCodexBusy(true);
+    try {
+      setCodex(await api.codexLogout());
+      setCodexWatch((value) => value + 1);
+    } catch (err) {
+      setCodex({ logged_in: false, pending: false, error: (err as Error).message });
+    } finally {
+      setCodexBusy(false);
+    }
+  };
+
   const saveLLM = async (e: React.FormEvent) => {
     e.preventDefault();
     setLBusy(true);
@@ -327,10 +389,10 @@ export function ConnectionsPage({
       const body = {
         name: lName,
         provider_type: lProvider,
-        is_local: lLocal,
-        base_url: lBaseUrl,
+        is_local: lProvider === 'codex_cli' ? false : lLocal,
+        base_url: lProvider === 'codex_cli' ? '' : lBaseUrl,
         model: lModel,
-        api_key: lApiKey,
+        api_key: lProvider === 'codex_cli' ? '' : lApiKey,
         use_tools: lUseTools,
         scrub_pii: lScrubPii,
         temperature: editingLLM?.temperature ?? 0.1,
@@ -615,6 +677,7 @@ export function ConnectionsPage({
                   ['vllm', 'vLLM / LM Studio'],
                   ['openai', 'OpenAI'],
                   ['codex', 'Codex'],
+                  ['codex-cli', 'Codex CLI'],
                   ['gemini', 'Gemini'],
                   ['deepseek', 'DeepSeek'],
                   ['grok', 'Grok'],
@@ -634,7 +697,7 @@ export function ConnectionsPage({
             </div>
           </div>
           <p className="text-[11px] text-slate-500">
-            Пресет только заполняет поля. Модель и Base URL можно заменить на любые — так сохраняется Codex, Gemini, DeepSeek, Grok или свой сервер.
+            Пресет только заполняет поля. «Codex CLI» входит по ссылке без API-ключа. Ключ для gpt-5.3-codex по-прежнему задаётся пресетом «Codex».
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -657,10 +720,61 @@ export function ConnectionsPage({
               >
                 <option value="openai_compat">OpenAI-compatible (Ollama, vLLM, OpenAI, OpenRouter)</option>
                 <option value="anthropic">Anthropic (Claude native API)</option>
+                <option value="codex_cli">Codex CLI (вход по ссылке)</option>
               </select>
             </div>
           </div>
 
+          {lProvider === 'codex_cli' ? (
+            <div className="space-y-3 rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Модель Codex</label>
+                <input
+                  value={lModel}
+                  onChange={(e) => setLModel(e.target.value)}
+                  placeholder="Пусто — модель по умолчанию в Codex"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+              </div>
+              <p className="text-xs text-slate-300">
+                Вход один на этот сервер: сессия хранится в каталоге данных и обновляется самим Codex CLI. Ключ API не нужен.
+                Для разбора логов оставьте обычный профиль, а этот назначьте на исправление в ветке.
+              </p>
+              {codex?.logged_in && (
+                <p className="text-sm text-emerald-300">{codex.detail || 'Вход выполнен'}</p>
+              )}
+              {codex?.pending && codex.verification_url && (
+                <div className="space-y-1 text-sm">
+                  <a href={codex.verification_url} target="_blank" rel="noreferrer" className="text-emerald-300 underline break-all">
+                    {codex.verification_url}
+                  </a>
+                  {codex.user_code && (
+                    <div className="font-mono text-lg tracking-widest text-white">{codex.user_code}</div>
+                  )}
+                  <p className="text-[11px] text-slate-400">Открывайте ссылку только если вход запустили вы. Код действует около 15 минут.</p>
+                </div>
+              )}
+              {codex?.error && <p className="text-xs text-rose-300 whitespace-pre-wrap">{codex.error}</p>}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={codexBusy || codex?.logged_in}
+                  onClick={() => void startCodexLogin()}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 hover:bg-emerald-600 text-white disabled:opacity-50"
+                >
+                  {codex?.pending ? 'Ждём вход…' : 'Войти по ссылке'}
+                </button>
+                <button
+                  type="button"
+                  disabled={codexBusy || (!codex?.logged_in && !codex?.pending)}
+                  onClick={() => void logoutCodex()}
+                  className="px-3 py-1.5 rounded-lg text-xs text-slate-300 bg-slate-800 border border-slate-700 disabled:opacity-50"
+                >
+                  Выйти
+                </button>
+              </div>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs text-slate-400 mb-1">Base URL</label>
@@ -683,7 +797,9 @@ export function ConnectionsPage({
               />
             </div>
           </div>
+          )}
 
+          {lProvider !== 'codex_cli' && (
           <div>
             <label className="block text-xs text-slate-400 mb-1">
               API Key {lLocal && '(необязательно для локальных серверов)'}
@@ -707,6 +823,7 @@ export function ConnectionsPage({
               </p>
             )}
           </div>
+          )}
 
           <div>
             <label className="block text-xs text-slate-400 mb-1">Назначить на исправление в ветке</label>
@@ -733,6 +850,7 @@ export function ConnectionsPage({
             )}
           </div>
 
+          {lProvider !== 'codex_cli' && (
           <div className="flex flex-wrap gap-4 text-xs text-slate-300">
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
@@ -762,13 +880,14 @@ export function ConnectionsPage({
               Маскировать секреты/PII в логах
             </label>
           </div>
+          )}
 
           {lTest && <TestResultBanner ok={lTest.ok} msg={lTest.msg} />}
 
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              disabled={lBusy || !lModel}
+              disabled={lBusy || (lProvider !== 'codex_cli' && !lModel)}
               onClick={testLLMForm}
               className="px-3.5 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50"
             >
@@ -833,7 +952,10 @@ export function ConnectionsPage({
                       )}
                     </div>
                     <div className="text-xs font-mono text-slate-400 mt-1 flex items-center gap-1.5">
-                      <Server className="w-3.5 h-3.5" /> {p.model} @ {p.base_url}
+                      <Server className="w-3.5 h-3.5" />{' '}
+                      {p.provider_type === 'codex_cli'
+                        ? `Codex CLI${p.model ? ` · ${p.model}` : ''}`
+                        : `${p.model} @ ${p.base_url}`}
                     </div>
                     {projects.some((project) => project.fix_llm_profile_id === p.id) && (
                       <div className="text-[11px] text-indigo-300 mt-1">

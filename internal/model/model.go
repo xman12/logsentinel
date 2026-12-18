@@ -132,6 +132,9 @@ type LLMProviderType string
 const (
 	LLMProviderOpenAICompat LLMProviderType = "openai_compat"
 	LLMProviderAnthropic    LLMProviderType = "anthropic"
+	// LLMProviderCodexCLI uses a local Codex CLI session (ChatGPT device login),
+	// not an API key.
+	LLMProviderCodexCLI LLMProviderType = "codex_cli"
 )
 
 type LLMProfile struct {

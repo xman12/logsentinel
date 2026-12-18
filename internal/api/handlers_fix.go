@@ -92,14 +92,17 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		}
 		return
 	}
-	provider, err := llm.NewProviderFromProfile(profile)
-	if err != nil {
-		fail(err.Error())
-		return
+	var provider llm.Provider
+	if profile.ProviderType != model.LLMProviderCodexCLI {
+		provider, err = llm.NewProviderFromProfile(profile)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
 	}
 
 	publish("Смотрю разбор причины и выбираю репозиторий")
-	target, choice := s.chooseFixTarget(ctx, provider, profile, project, inc)
+	target, choice := s.chooseForFix(ctx, provider, profile, project, inc)
 	if choice.Calls > 0 {
 		s.recordFixUsage(ctx, project, profile, inc.ID, fixagent.Outcome{Usage: choice.Usage, Calls: choice.Calls})
 	}
@@ -123,10 +126,32 @@ func (s *Server) executeIncidentFix(incidentID string) {
 	if target.ID != project.ID {
 		note = fmt.Sprintf("The log was emitted by %q, but the root cause analysis says the defect belongs in %q (%s). Follow the root cause. Change the code in this checkout, not in the logging service.", project.Name, target.Name, target.GitLabRepoURL)
 	}
-	outcome, err := fixagent.Run(ctx, editProvider, editProfile, checkout.Handle(), inc, note, func(next []model.AgentStep) {
-		steps = next
-		publish("Агент выполняет шаг " + fmt.Sprint(len(steps)))
-	})
+	var outcome fixagent.Outcome
+	if editProfile.ProviderType == model.LLMProviderCodexCLI {
+		if s.codex == nil {
+			fail("Codex CLI не настроен")
+			return
+		}
+		publish("Codex читает репозиторий и готовит правку")
+		result, runErr := s.codex.Edit(ctx, checkout.Dir, editProfile.Model, fixagent.CodexPrompt(editProfile, inc, note), func(next []model.AgentStep) {
+			steps = next
+			publish("Codex выполняет шаг " + fmt.Sprint(len(steps)))
+		})
+		outcome = fixagent.Outcome{Summary: result.Summary, Usage: result.Usage, Calls: result.Calls}
+		err = runErr
+	} else {
+		if editProvider == nil {
+			editProvider, err = llm.NewProviderFromProfile(editProfile)
+			if err != nil {
+				fail(err.Error())
+				return
+			}
+		}
+		outcome, err = fixagent.Run(ctx, editProvider, editProfile, checkout.Handle(), inc, note, func(next []model.AgentStep) {
+			steps = next
+			publish("Агент выполняет шаг " + fmt.Sprint(len(steps)))
+		})
+	}
 	if err != nil {
 		fail(err.Error())
 		return
@@ -174,6 +199,53 @@ func (s *Server) executeIncidentFix(incidentID string) {
 	}
 }
 
+func (s *Server) chooseForFix(ctx context.Context, provider llm.Provider, profile model.LLMProfile, source model.Project, inc model.Incident) (model.Project, fixagent.Choice) {
+	if provider != nil {
+		return s.chooseFixTarget(ctx, provider, profile, source, inc)
+	}
+	if source.LLMProfileID != "" && source.LLMProfileID != profile.ID {
+		other, err := s.store.GetLLMProfile(ctx, source.LLMProfileID, true)
+		if err == nil && other.ProviderType != model.LLMProviderCodexCLI {
+			if chat, err := llm.NewProviderFromProfile(other); err == nil {
+				return s.chooseFixTarget(ctx, chat, other, source, inc)
+			}
+		}
+	}
+	projects, err := s.store.ListProjects(ctx)
+	fallback := fixagent.Choice{ProjectID: source.ID, Reason: "правка в проекте с логом"}
+	if err != nil {
+		return source, fallback
+	}
+	candidates := fixTargets(projects, source)
+	repos := make([]fixagent.RepoCandidate, 0, len(candidates))
+	for _, p := range candidates {
+		repos = append(repos, fixagent.RepoCandidate{ID: p.ID, Name: p.Name, Repo: p.GitLabRepoURL, Query: p.LogQLQuery})
+	}
+	return s.resolveFixChoice(ctx, source, fixagent.ChooseByCause(inc, repos, source.ID))
+}
+
+func (s *Server) resolveFixChoice(ctx context.Context, source model.Project, choice fixagent.Choice) (model.Project, fixagent.Choice) {
+	if choice.ProjectID == "" || choice.ProjectID == source.ID {
+		if choice.ProjectID == "" {
+			choice.ProjectID = source.ID
+		}
+		if strings.TrimSpace(choice.Reason) == "" {
+			choice.Reason = "правка в проекте с логом"
+		}
+		return source, choice
+	}
+	target, err := s.store.GetProject(ctx, choice.ProjectID, true)
+	if err != nil || strings.TrimSpace(target.GitLabRepoURL) == "" {
+		return source, fixagent.Choice{
+			ProjectID: source.ID,
+			Reason:    "выбранный проект недоступен, правка в проекте с логом",
+			Usage:     choice.Usage,
+			Calls:     choice.Calls,
+		}
+	}
+	return target, choice
+}
+
 func (s *Server) chooseFixTarget(ctx context.Context, provider llm.Provider, profile model.LLMProfile, source model.Project, inc model.Incident) (model.Project, fixagent.Choice) {
 	fallback := fixagent.Choice{ProjectID: source.ID, Reason: "правка в проекте с логом"}
 	projects, err := s.store.ListProjects(ctx)
@@ -212,6 +284,9 @@ func (s *Server) fixEditor(ctx context.Context, fallback model.LLMProfile, fallb
 	profile, err := s.store.GetLLMProfile(ctx, id, true)
 	if err != nil {
 		return fallback, fallbackProvider
+	}
+	if profile.ProviderType == model.LLMProviderCodexCLI {
+		return profile, nil
 	}
 	provider, err := llm.NewProviderFromProfile(profile)
 	if err != nil {

@@ -63,6 +63,18 @@ func TestChooseProjectFollowsRootCauseOverLogRepo(t *testing.T) {
 	}
 }
 
+func TestChooseByCauseUsesRootCause(t *testing.T) {
+	choice := ChooseByCause(model.Incident{
+		RootCause: "дефект в сервисе payments: amount удваивается",
+	}, []RepoCandidate{
+		{ID: "nav", Name: "NAV-BFF", Repo: "/repos/navigation-bff"},
+		{ID: "pay", Name: "payments", Repo: "/repos/payments"},
+	}, "nav")
+	if choice.ProjectID != "pay" || !strings.Contains(choice.Reason, "payments") {
+		t.Fatalf("%+v", choice)
+	}
+}
+
 func TestChooseUserPromptPutsRootCauseFirst(t *testing.T) {
 	text := chooseUserPrompt(model.LLMProfile{}, model.Incident{
 		RootCause: "чинить payments",

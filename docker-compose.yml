@@ -12,6 +12,7 @@ services:
       LOGSENTINEL_DATA_DIR: "/data"
       LOGSENTINEL_LOCAL_REPOS_DIR: "/repos"
       LOGSENTINEL_LOG_LEVEL: "${LOGSENTINEL_LOG_LEVEL:-info}"
+      LOGSENTINEL_CODEX_BIN: "${LOGSENTINEL_CODEX_BIN:-codex}"
       LOGSENTINEL_ENCRYPTION_KEY: "${LOGSENTINEL_ENCRYPTION_KEY:-}"
     volumes:
       - logsentinel_data:/data

@@ -4,6 +4,7 @@ import type {
   Incident,
   IncidentStats,
   IncidentStatus,
+  CodexLoginStatus,
   LLMProfile,
   LLMUsageStats,
   LogEntry,
@@ -178,6 +179,9 @@ export const api = {
     request<{ ok: boolean; reply?: string; error?: string }>(`/api/llm-profiles/${id}/test`, {
       method: 'POST',
     }),
+  codexStatus: () => request<CodexLoginStatus>('/api/codex/status'),
+  codexLogin: () => request<CodexLoginStatus>('/api/codex/login', { method: 'POST' }),
+  codexLogout: () => request<CodexLoginStatus>('/api/codex/logout', { method: 'POST' }),
 
   // Projects
   listProjects: () => request<Project[]>('/api/projects'),

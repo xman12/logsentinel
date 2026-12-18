@@ -13,6 +13,8 @@ type Config struct {
 	ReposDir      string
 	EncryptionKey string
 	LogLevel      string
+	CodexBin      string
+	CodexHome     string
 }
 
 func Load() Config {
@@ -29,6 +31,8 @@ func Load() Config {
 		ReposDir:      getEnv("LOGSENTINEL_REPOS_DIR", filepath.Join(dataDir, "repos")),
 		EncryptionKey: getEnv("LOGSENTINEL_ENCRYPTION_KEY", ""),
 		LogLevel:      getEnv("LOGSENTINEL_LOG_LEVEL", "info"),
+		CodexBin:      getEnv("LOGSENTINEL_CODEX_BIN", "codex"),
+		CodexHome:     getEnv("LOGSENTINEL_CODEX_HOME", filepath.Join(dataDir, "codex")),
 	}
 }
 

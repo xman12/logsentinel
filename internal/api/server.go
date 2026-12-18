@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"logsentinel/internal/codex"
 	"logsentinel/internal/repo"
 	"logsentinel/internal/storage"
 	"logsentinel/internal/worker"
@@ -23,6 +24,7 @@ type Server struct {
 	webFS     fs.FS
 	mux       *http.ServeMux
 	fixRuns   sync.Map
+	codex     *codex.Client
 }
 
 func NewServer(store *storage.Store, repos *repo.Manager, scheduler *worker.Scheduler, logger *slog.Logger, webFS fs.FS) *Server {
@@ -36,6 +38,11 @@ func NewServer(store *storage.Store, repos *repo.Manager, scheduler *worker.Sche
 	}
 	s.registerRoutes()
 	return s
+}
+
+// SetCodex connects the local Codex CLI used by profiles of type codex_cli.
+func (s *Server) SetCodex(c *codex.Client) {
+	s.codex = c
 }
 
 func (s *Server) Handler() http.Handler {
@@ -83,6 +90,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/llm-profiles/{id}", s.handleDeleteLLMProfile)
 	s.mux.HandleFunc("POST /api/llm-profiles/test", s.handleTestLLMDirect)
 	s.mux.HandleFunc("POST /api/llm-profiles/{id}/test", s.handleTestLLMSaved)
+	s.mux.HandleFunc("GET /api/codex/status", s.handleCodexStatus)
+	s.mux.HandleFunc("POST /api/codex/login", s.handleCodexLogin)
+	s.mux.HandleFunc("POST /api/codex/logout", s.handleCodexLogout)
 
 	// Projects
 	s.mux.HandleFunc("GET /api/projects", s.handleListProjects)

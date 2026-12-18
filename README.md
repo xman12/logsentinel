@@ -80,6 +80,7 @@ Grafana (Loki logs + Prometheus graphs)
   * **GitLab** (`gitlab.com` и self-hosted) по HTTPS + Personal/Project Access Token (`read_repository`). Токен передаётся эфемерно и не сохраняется в `.git/config`.
 * **Локальные и облачные LLM:**
   * **OpenAI-compatible API** — Ollama, vLLM, LM Studio, OpenAI, OpenRouter, DeepSeek и др.
+  * **Codex CLI** — отдельный профиль без API-ключа. Кнопка «Войти по ссылке» запускает `codex login --device-auth` и показывает ссылку и код. Сессия хранится в `LOGSENTINEL_CODEX_HOME` и обновляется самим Codex. Кнопка «Исправить в ветке» для такого профиля вызывает `codex exec` в worktree и не использует свой цикл инструментов. Разбор логов остаётся на профиле с API-ключом.
   * **Anthropic native API** — модели Claude.
   * Два режима анализа: **Agentic Tool Calling** (агент сам ищет и читает код/коммиты) и автоматический **Context-first fallback** для локальных моделей без надёжного function calling.
   * Встроенный **PII / Secret Scrubber** (маскирует JWT, Bearer-токены, пароли в DSN, API-ключи и email перед отправкой во внешнюю LLM).
@@ -116,6 +117,8 @@ LOGSENTINEL_PORT=8085 LOCAL_REPOS_DIR=~/code docker compose up -d --build
 ```
 
 Папка `LOCAL_REPOS_DIR` (по умолчанию `${HOME}/code`) монтируется внутрь контейнера в `/repos` с правом записи. Это нужно, чтобы «Исправить в ветке» могла создать ветку в `.git`. Рабочая копия и текущая ветка при этом не переключаются.
+
+Для профиля Codex CLI в контейнере должен быть исполняемый файл `codex` (`LOGSENTINEL_CODEX_BIN`). Сессия пишется в `/data/codex`.
 
 ### Работа с локальной LLM (Ollama / LM Studio)
 
@@ -206,6 +209,8 @@ make test
 | `LOCAL_REPOS_DIR` | `${HOME}/code` | Папка хоста, монтируемая в `/repos` в `docker-compose.yml` |
 | `LOGSENTINEL_ENCRYPTION_KEY` | *(автогенерация)* | Свой ключ шифрования секретов (AES-256-GCM) |
 | `LOGSENTINEL_LOG_LEVEL` | `info` | Уровень логирования (`info` / `debug`) |
+| `LOGSENTINEL_CODEX_BIN` | `codex` | Исполняемый файл Codex CLI для входа по ссылке |
+| `LOGSENTINEL_CODEX_HOME` | `<DATA_DIR>/codex` | Каталог сессии Codex. Токены остаются здесь и не попадают в интерфейс |
 
 ---
 
