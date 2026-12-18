@@ -12,7 +12,10 @@ import (
 	"logsentinel/internal/scrubber"
 )
 
-const maxSteps = 16
+// maxSteps is the number of model calls the editor may make. One call is
+// one search, read, or edit. The whole fix is also stopped after 15 minutes,
+// so this stays inside that deadline when a call takes a few seconds.
+const maxSteps = 60
 
 // Outcome is what the model did before git commit.
 type Outcome struct {
@@ -32,6 +35,7 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	}
 	var out Outcome
 	var steps []model.AgentStep
+	seen := map[string]int{}
 	report := func() {
 		if onStep == nil {
 			return
@@ -39,6 +43,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		onStep(append([]model.AgentStep(nil), steps...))
 	}
 	for step := 0; step < maxSteps; step++ {
+		if step == maxSteps-3 {
+			messages = append(messages, llm.Message{
+				Role:    llm.RoleUser,
+				Content: "Few steps remain. Stop searching. Apply the code change with replace_in_file, then call finish. If the fix is unsafe, call finish and explain why.",
+			})
+		}
 		resp, err := provider.Chat(ctx, llm.ChatRequest{
 			Messages:    messages,
 			Tools:       tools(),
@@ -81,7 +91,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				})
 				continue
 			}
-			result := execute(ctx, handle, tc)
+			var result string
+			if repeatedRead(tc, seen) {
+				result = "This exact read or search was already done. Use that result. Edit the file or call finish. Do not repeat the call."
+			} else {
+				result = execute(ctx, handle, tc)
+			}
 			steps = append(steps, model.AgentStep{
 				Tool:          tc.Name,
 				Input:         toolInput(tc),
@@ -99,12 +114,65 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 			return out, nil
 		}
 	}
+	messages = append(messages, llm.Message{
+		Role:    llm.RoleUser,
+		Content: "Step limit reached. Do not search or read more files. Apply the remaining edit with replace_in_file or write_file, then call finish. If you cannot change the code safely, call finish and explain why in Russian.",
+	})
+	resp, err := provider.Chat(ctx, llm.ChatRequest{
+		Messages:    messages,
+		Tools:       editTools(),
+		Temperature: profile.Temperature,
+		MaxTokens:   profile.MaxTokens,
+	})
+	if err != nil {
+		return out, err
+	}
+	out.Calls++
+	out.Usage = out.Usage.Add(resp.Usage)
+	if text := strings.TrimSpace(resp.Content); text != "" && len(resp.ToolCalls) == 0 {
+		out.Summary = text
+		steps = append(steps, model.AgentStep{Tool: "мысль", OutputPreview: truncate(text, 700)})
+		report()
+		return out, nil
+	}
+	messages = append(messages, llm.Message{Role: llm.RoleAssistant, Content: resp.Content, ToolCalls: resp.ToolCalls})
+	var finishCall *llm.ToolCall
+	for i := range resp.ToolCalls {
+		tc := resp.ToolCalls[i]
+		if tc.Name == "finish" {
+			finishCall = &resp.ToolCalls[i]
+			continue
+		}
+		if tc.Name != "replace_in_file" && tc.Name != "write_file" {
+			continue
+		}
+		result := execute(ctx, handle, tc)
+		steps = append(steps, model.AgentStep{Tool: tc.Name, Input: toolInput(tc), OutputPreview: truncate(result, 500)})
+		report()
+	}
+	if finishCall != nil {
+		out.Summary = finishSummary(finishCall.Arguments, resp.Content)
+		steps = append(steps, model.AgentStep{Tool: "finish", OutputPreview: truncate(out.Summary, 700)})
+		report()
+		return out, nil
+	}
 	if out.Summary == "" {
-		out.Summary = "Агент остановился по лимиту шагов."
+		out.Summary = "Агент остановился по лимиту шагов и не завершил правку."
 	}
 	steps = append(steps, model.AgentStep{Tool: "лимит", OutputPreview: out.Summary})
 	report()
 	return out, nil
+}
+
+func repeatedRead(tc llm.ToolCall, seen map[string]int) bool {
+	switch tc.Name {
+	case "search_code", "read_file", "list_files":
+	default:
+		return false
+	}
+	sig := tc.Name + "\n" + string(tc.Arguments)
+	seen[sig]++
+	return seen[sig] > 1
 }
 
 func toolInput(tc llm.ToolCall) string {
@@ -238,6 +306,17 @@ func truncate(s string, n int) string {
 	return s[:n] + "\n…truncated"
 }
 
+func editTools() []llm.ToolDefinition {
+	out := make([]llm.ToolDefinition, 0, 3)
+	for _, tool := range tools() {
+		switch tool.Name {
+		case "replace_in_file", "write_file", "finish":
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
 func tools() []llm.ToolDefinition {
 	return []llm.ToolDefinition{
 		{
@@ -318,6 +397,7 @@ const systemPrompt = `You are a coding agent fixing one production incident.
 The checkout is already a dedicated git branch. Do not switch branches, do not push, and do not change git config.
 The log may come from another service. Edit this checkout: it is the repository chosen for the fix.
 Edit only the code required to fix this incident. Do not reformat unrelated files.
+Search only until you find the code named in the root cause, then edit it. Do not repeat the same search or read.
 Prefer replace_in_file. old_string must be copied exactly from read_file and must occur once.
 When the fix is ready, call finish with a short Russian summary of the change.
 If you cannot fix it safely, call finish and do not edit files.`
