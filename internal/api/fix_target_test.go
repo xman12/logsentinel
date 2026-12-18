@@ -37,6 +37,26 @@ func TestFormatFixLogShowsCurrentStep(t *testing.T) {
 	}
 }
 
+func TestNoEditReasonIncludesToolError(t *testing.T) {
+	text := noEditReason("Не нашёл точное совпадение в charge.go", []model.AgentStep{
+		{Tool: "replace_in_file", Input: "file_path=charge.go", OutputPreview: "Error: old_string was not found in charge.go"},
+	})
+	for _, part := range []string{"Правка не применилась", "old_string was not found in charge.go", "Не нашёл точное совпадение"} {
+		if !strings.Contains(text, part) {
+			t.Fatalf("missing %q in %s", part, text)
+		}
+	}
+}
+
+func TestNoEditReasonWhenAgentNeverEdited(t *testing.T) {
+	text := noEditReason("", []model.AgentStep{
+		{Tool: "search_code", OutputPreview: "no matches"},
+	})
+	if !strings.Contains(text, "не вызвал правку файла") || !strings.Contains(text, "search_code") {
+		t.Fatalf("%s", text)
+	}
+}
+
 func ids(projects []model.Project) []string {
 	out := make([]string, len(projects))
 	for i, p := range projects {

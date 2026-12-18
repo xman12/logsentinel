@@ -518,7 +518,9 @@ export function IncidentsPage() {
                   <div className="text-xs text-emerald-300">Ветка {inc.fix_branch}</div>
                 )}
                 {inc.fix_status === 'error' && (
-                  <div className="text-xs text-rose-300">Исправление в ветке не удалось</div>
+                  <div className="text-xs text-rose-300 whitespace-pre-wrap line-clamp-4">
+                    {inc.fix_error || 'Исправление в ветке не удалось'}
+                  </div>
                 )}
 
                 <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">

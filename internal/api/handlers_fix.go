@@ -134,10 +134,6 @@ func (s *Server) executeIncidentFix(incidentID string) {
 	s.recordFixUsage(ctx, target, editProfile, inc.ID, outcome)
 
 	summary := strings.TrimSpace(outcome.Summary)
-	if summary == "" {
-		summary = "Агент подготовил исправление."
-	}
-	decision = decision + "\n\n" + summary
 	message := fmt.Sprintf("fix: %s\n\nLogSentinel incident %s", firstLine(summary), inc.ID)
 	sha, empty, err := checkout.Commit(ctx, message)
 	if err != nil {
@@ -145,9 +141,16 @@ func (s *Server) executeIncidentFix(incidentID string) {
 		return
 	}
 	if empty {
-		fail("Агент не изменил файлы.")
+		if summary != "" {
+			decision += "\n\n" + summary
+		}
+		fail(noEditReason(summary, steps))
 		return
 	}
+	if summary == "" {
+		summary = "Агент подготовил исправление."
+	}
+	decision = decision + "\n\n" + summary
 
 	fixURL := ""
 	if checkout.Pushes() {
@@ -267,6 +270,65 @@ func (s *Server) recordFixUsage(ctx context.Context, project model.Project, prof
 	if err != nil {
 		s.logger.Warn("record fix usage", "err", err)
 	}
+}
+
+// noEditReason explains an empty commit: a failed edit, a missing edit, or the
+// agent's own finish text. The generic line alone does not say what failed.
+func noEditReason(summary string, steps []model.AgentStep) string {
+	var failures []string
+	var edits, applied int
+	var last string
+	for _, st := range steps {
+		preview := strings.TrimSpace(st.OutputPreview)
+		if preview != "" {
+			last = st.Tool + ": " + firstLine(preview)
+		}
+		if st.Tool != "replace_in_file" && st.Tool != "write_file" {
+			continue
+		}
+		edits++
+		if strings.HasPrefix(preview, "Error:") {
+			failures = append(failures, strings.TrimSpace(strings.TrimPrefix(preview, "Error:")))
+			continue
+		}
+		if preview != "" {
+			applied++
+		}
+	}
+	var b strings.Builder
+	b.WriteString("Агент не изменил файлы.")
+	switch {
+	case len(failures) > 0:
+		b.WriteString(" Правка не применилась:")
+		start := 0
+		if len(failures) > 3 {
+			start = len(failures) - 3
+		}
+		for _, failure := range failures[start:] {
+			b.WriteString("\n• ")
+			b.WriteString(firstLine(failure))
+		}
+	case edits > 0 && applied > 0:
+		b.WriteString(" Инструменты сообщили об успехе, но git не видит изменений.")
+	default:
+		b.WriteString(" Агент не вызвал правку файла.")
+	}
+	if reason := strings.TrimSpace(summary); reason != "" {
+		b.WriteString("\n")
+		b.WriteString(clipText(reason, 500))
+	} else if last != "" && len(failures) == 0 {
+		b.WriteString("\nПоследний шаг: ")
+		b.WriteString(last)
+	}
+	return b.String()
+}
+
+func clipText(s string, n int) string {
+	runes := []rune(strings.TrimSpace(s))
+	if len(runes) <= n {
+		return string(runes)
+	}
+	return string(runes[:n]) + "…"
 }
 
 func formatFixLog(decision, branch string, steps []model.AgentStep, statusLine string) string {
