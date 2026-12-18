@@ -134,7 +134,7 @@ func TestStoreCRUDAndEncryption(t *testing.T) {
 		t.Fatalf("expected 5 occurrences, got %d", found.Occurrences)
 	}
 
-	stats, err := store.GetIncidentStats(ctx, proj.ID)
+	stats, err := store.GetIncidentStats(ctx, proj.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +247,74 @@ func TestDeleteAndClearIncidents(t *testing.T) {
 	n, err = store.DeleteAllIncidents(ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("DeleteAllIncidents: n=%d err=%v", n, err)
+	}
+}
+
+func TestListIncidentsFiltersCharts(t *testing.T) {
+	dir := t.TempDir()
+	box, err := crypto.NewBox("unit-test-secret", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filepath.Join(dir, "test.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	gc, err := store.CreateGrafanaConnection(ctx, model.GrafanaConnection{
+		Name: "g", BaseURL: "http://g", APIToken: "t",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := store.CreateLLMProfile(ctx, model.LLMProfile{
+		Name: "l", ProviderType: model.LLMProviderOpenAICompat, BaseURL: "http://l", Model: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := store.CreateProject(ctx, model.Project{
+		Name: "p", GrafanaConnectionID: gc.ID, LokiDatasourceUID: "loki",
+		LogQLQuery: `{a="b"}`, GitLabRepoURL: "https://gitlab.com/a/b.git", LLMProfileID: prof.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateIncident(ctx, model.Incident{
+		ProjectID: proj.ID, Fingerprint: "log", Status: model.IncidentStatusOpen,
+		Severity: model.SeverityLow, Summary: "log error", RawLog: "ERROR log",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateIncident(ctx, model.Incident{
+		ProjectID: proj.ID, Fingerprint: "chart", Status: model.IncidentStatusOpen,
+		SourceType: model.IncidentSourceMetric, Severity: model.SeverityHigh,
+		Summary: "latency chart", RawLog: "metric",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	logs, err := store.ListIncidents(ctx, model.IncidentFilter{SourceType: "log", Limit: 20})
+	if err != nil || len(logs) != 1 || logs[0].Summary != "log error" {
+		t.Fatalf("logs: %+v err=%v", logs, err)
+	}
+	charts, err := store.ListIncidents(ctx, model.IncidentFilter{SourceType: "metric", Limit: 20})
+	if err != nil || len(charts) != 1 || charts[0].SourceType != model.IncidentSourceMetric {
+		t.Fatalf("charts: %+v err=%v", charts, err)
+	}
+	stats, err := store.GetIncidentStats(ctx, "", "metric")
+	if err != nil || stats.Total != 1 || stats.High != 1 {
+		t.Fatalf("chart stats: %+v err=%v", stats, err)
+	}
+	n, err := store.DeleteIncidents(ctx, model.IncidentFilter{SourceType: "metric"})
+	if err != nil || n != 1 {
+		t.Fatalf("delete charts: n=%d err=%v", n, err)
+	}
+	left, err := store.ListIncidents(ctx, model.IncidentFilter{Limit: 20})
+	if err != nil || len(left) != 1 || left[0].Summary != "log error" {
+		t.Fatalf("remaining: %+v err=%v", left, err)
 	}
 }
 

@@ -262,6 +262,7 @@ export const api = {
     severity?: string;
     needs_action?: string;
     search?: string;
+    source_type?: string;
     limit?: number;
   }) => {
     const sp = new URLSearchParams();
@@ -271,10 +272,13 @@ export const api = {
     const qs = sp.toString();
     return request<Incident[]>(`/api/incidents${qs ? `?${qs}` : ''}`);
   },
-  getIncidentStats: (projectId?: string) =>
-    request<IncidentStats>(
-      `/api/incidents/stats${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`
-    ),
+  getIncidentStats: (projectId?: string, sourceType?: string) => {
+    const sp = new URLSearchParams();
+    if (projectId) sp.set('project_id', projectId);
+    if (sourceType) sp.set('source_type', sourceType);
+    const qs = sp.toString();
+    return request<IncidentStats>(`/api/incidents/stats${qs ? `?${qs}` : ''}`);
+  },
   getIncident: (id: string) => request<Incident>(`/api/incidents/${id}`),
   updateIncidentStatus: (id: string, status: IncidentStatus) =>
     request<Incident>(`/api/incidents/${id}/status`, {
@@ -303,6 +307,7 @@ export const api = {
     severity?: string;
     needs_action?: boolean;
     search?: string;
+    source_type?: string;
     clear_all?: boolean;
   }) =>
     request<{ deleted: number }>('/api/incidents/clear', {

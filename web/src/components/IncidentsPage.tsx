@@ -18,6 +18,13 @@ import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges'
 import { IncidentDetailModal } from './IncidentDetailModal';
 
 const AUTO_REFRESH_STORAGE_KEY = 'logsentinel.incidents.autoRefreshSec';
+const SOURCE_STORAGE_KEY = 'logsentinel.incidents.source';
+
+function savedSource(): '' | 'log' | 'metric' {
+  const saved = localStorage.getItem(SOURCE_STORAGE_KEY);
+  if (saved === 'log' || saved === 'metric') return saved;
+  return '';
+}
 
 function fixActivity(summary?: string) {
   const lines = (summary || '')
@@ -51,6 +58,7 @@ export function IncidentsPage() {
   const [severity, setSeverity] = useState('');
   const [needsAction, setNeedsAction] = useState('');
   const [search, setSearch] = useState('');
+  const [source, setSource] = useState<'' | 'log' | 'metric'>(savedSource);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
@@ -69,8 +77,9 @@ export function IncidentsPage() {
             severity,
             needs_action: needsAction,
             search,
+            source_type: source,
           }),
-          api.getIncidentStats(projectId),
+          api.getIncidentStats(projectId, source),
           api.listProjects(),
         ]);
         setIncidents(incList);
@@ -98,8 +107,12 @@ export function IncidentsPage() {
         if (!silent) setLoading(false);
       }
     },
-    [projectId, status, severity, needsAction, search]
+    [projectId, status, severity, needsAction, search, source]
   );
+
+  useEffect(() => {
+    localStorage.setItem(SOURCE_STORAGE_KEY, source);
+  }, [source]);
 
   useEffect(() => {
     load(false);
@@ -204,7 +217,7 @@ export function IncidentsPage() {
     window.setTimeout(() => setCopiedId((id) => (id === incident.id ? null : id)), 2000);
   };
 
-  const hasActiveFilters = Boolean(projectId || status || severity || needsAction || search);
+  const hasActiveFilters = Boolean(projectId || status || severity || needsAction || search || source);
 
   return (
     <div className="space-y-6">
@@ -297,6 +310,7 @@ export function IncidentsPage() {
                         ...(severity ? { severity } : {}),
                         ...(needsAction ? { needs_action: needsAction === 'true' } : {}),
                         ...(search ? { search } : {}),
+                        ...(source ? { source_type: source } : {}),
                       },
                       'Удалить все инциденты, попадающие под текущие фильтры?'
                     )
@@ -407,6 +421,16 @@ export function IncidentsPage() {
           <option value="resolved">Решённые</option>
           <option value="error">Ошибка анализа</option>
         </select>
+        <select
+          value={source}
+          onChange={(e) => setSource(e.target.value as '' | 'log' | 'metric')}
+          className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-slate-200"
+          aria-label="Источник инцидента"
+        >
+          <option value="">Источник: все</option>
+          <option value="log">Без графиков</option>
+          <option value="metric">Только графики</option>
+        </select>
       </div>
 
       {/* Bulk actions */}
@@ -439,7 +463,9 @@ export function IncidentsPage() {
       {incidents.length === 0 ? (
         <div className="p-12 rounded-xl bg-slate-900/60 border border-slate-800 text-center space-y-2">
           <ShieldAlert className="w-10 h-10 text-slate-600 mx-auto" />
-          <div className="text-slate-300 font-medium">Инцидентов пока нет</div>
+          <div className="text-slate-300 font-medium">
+            {hasActiveFilters ? 'По этим фильтрам инцидентов нет' : 'Инцидентов пока нет'}
+          </div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
             Настройте подключение к Grafana и LLM-профиль во вкладке «Подключения», добавьте проект с
             GitLab-репозиторием и запустите сканирование или протестируйте анализ лога вручную.
@@ -559,7 +585,7 @@ export function IncidentsPage() {
           onUpdated={(u) => {
             setSelected(u);
             setIncidents((prev) => prev.map((x) => (x.id === u.id ? u : x)));
-            api.getIncidentStats(projectId).then(setStats);
+            api.getIncidentStats(projectId, source).then(setStats);
           }}
           onDeleted={(id) => {
             setSelected(null);
@@ -569,7 +595,7 @@ export function IncidentsPage() {
               return next;
             });
             setIncidents((prev) => prev.filter((x) => x.id !== id));
-            api.getIncidentStats(projectId).then(setStats);
+            api.getIncidentStats(projectId, source).then(setStats);
           }}
         />
       )}

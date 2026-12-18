@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -9,11 +10,17 @@ import (
 
 func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	sourceType, err := parseSourceFilter(q.Get("source_type"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	filter := model.IncidentFilter{
-		ProjectID: q.Get("project_id"),
-		Status:    q.Get("status"),
-		Severity:  q.Get("severity"),
-		Search:    q.Get("search"),
+		ProjectID:  q.Get("project_id"),
+		Status:     q.Get("status"),
+		Severity:   q.Get("severity"),
+		Search:     q.Get("search"),
+		SourceType: sourceType,
 	}
 	if v := q.Get("needs_action"); v != "" {
 		b := v == "true" || v == "1"
@@ -34,7 +41,12 @@ func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleIncidentStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.GetIncidentStats(r.Context(), r.URL.Query().Get("project_id"))
+	sourceType, err := parseSourceFilter(r.URL.Query().Get("source_type"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stats, err := s.store.GetIncidentStats(r.Context(), r.URL.Query().Get("project_id"), sourceType)
 	if err != nil {
 		mapStoreError(w, err)
 		return
@@ -101,8 +113,13 @@ func (s *Server) handleClearIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sourceType, srcErr := parseSourceFilter(req.SourceType)
+	if srcErr != nil {
+		writeError(w, http.StatusBadRequest, srcErr.Error())
+		return
+	}
 	hasFilter := req.ProjectID != "" || req.Status != "" || len(req.Statuses) > 0 ||
-		req.Severity != "" || req.NeedsAction != nil || req.Search != ""
+		req.Severity != "" || req.NeedsAction != nil || req.Search != "" || sourceType != ""
 
 	ctx := r.Context()
 	var (
@@ -122,6 +139,7 @@ func (s *Server) handleClearIncidents(w http.ResponseWriter, r *http.Request) {
 			Severity:    req.Severity,
 			NeedsAction: req.NeedsAction,
 			Search:      req.Search,
+			SourceType:  sourceType,
 		})
 	default:
 		writeError(w, http.StatusBadRequest, "specify ids, filters, or clear_all=true")
@@ -132,4 +150,13 @@ func (s *Server) handleClearIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, model.ClearIncidentsResult{Deleted: deleted})
+}
+
+func parseSourceFilter(v string) (string, error) {
+	switch v {
+	case "", string(model.IncidentSourceLog), string(model.IncidentSourceMetric):
+		return v, nil
+	default:
+		return "", fmt.Errorf("source_type must be log or metric")
+	}
 }

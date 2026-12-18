@@ -364,8 +364,10 @@ type IncidentFilter struct {
 	Severity    string
 	NeedsAction *bool
 	Search      string
-	Limit       int
-	Offset      int
+	// SourceType is "", "log" (everything except chart incidents), or "metric".
+	SourceType string
+	Limit      int
+	Offset     int
 }
 
 // ClearIncidentsRequest deletes many incidents by explicit IDs or by filter.
@@ -378,6 +380,7 @@ type ClearIncidentsRequest struct {
 	Severity    string   `json:"severity,omitempty"`
 	NeedsAction *bool    `json:"needs_action,omitempty"`
 	Search      string   `json:"search,omitempty"`
+	SourceType  string   `json:"source_type,omitempty"`
 	ClearAll    bool     `json:"clear_all,omitempty"`
 }
 

@@ -1052,7 +1052,24 @@ func buildIncidentWhere(f model.IncidentFilter) ([]string, []any) {
 		where = append(where, "(LOWER(summary) LIKE ? OR LOWER(raw_log) LIKE ? OR LOWER(root_cause) LIKE ?)")
 		args = append(args, q, q, q)
 	}
+	if clause, clauseArgs := sourceTypeWhere("source_type", f.SourceType); clause != "" {
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
+	}
 	return where, args
+}
+
+// sourceTypeWhere limits incidents to logs or charts.
+// "log" keeps every row that is not a chart, including older rows stored as an empty source.
+func sourceTypeWhere(column, source string) (string, []any) {
+	switch source {
+	case string(model.IncidentSourceMetric):
+		return column + " = ?", []any{string(model.IncidentSourceMetric)}
+	case string(model.IncidentSourceLog):
+		return "COALESCE(NULLIF(" + column + ", ''), 'log') <> ?", []any{string(model.IncidentSourceMetric)}
+	default:
+		return "", nil
+	}
 }
 
 func (s *Store) GetIncident(ctx context.Context, id string) (model.Incident, error) {
@@ -1089,6 +1106,10 @@ func (s *Store) ListIncidents(ctx context.Context, f model.IncidentFilter) ([]mo
 		where = append(where, "(LOWER(i.summary) LIKE ? OR LOWER(i.raw_log) LIKE ? OR LOWER(i.root_cause) LIKE ?)")
 		args = append(args, q, q, q)
 	}
+	if clause, clauseArgs := sourceTypeWhere("i.source_type", f.SourceType); clause != "" {
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
+	}
 
 	limit := f.Limit
 	if limit <= 0 || limit > 200 {
@@ -1119,7 +1140,7 @@ func (s *Store) ListIncidents(ctx context.Context, f model.IncidentFilter) ([]mo
 	return out, rows.Err()
 }
 
-func (s *Store) GetIncidentStats(ctx context.Context, projectID string) (model.IncidentStats, error) {
+func (s *Store) GetIncidentStats(ctx context.Context, projectID, sourceType string) (model.IncidentStats, error) {
 	var stats model.IncidentStats
 	query := `
 		SELECT
@@ -1131,10 +1152,18 @@ func (s *Store) GetIncidentStats(ctx context.Context, projectID string) (model.I
 			COALESCE(SUM(CASE WHEN status = 'ignored' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END), 0)
 		FROM incidents`
+	var where []string
 	var args []any
 	if projectID != "" {
-		query += " WHERE project_id = ?"
+		where = append(where, "project_id = ?")
 		args = append(args, projectID)
+	}
+	if clause, clauseArgs := sourceTypeWhere("source_type", sourceType); clause != "" {
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
+	}
+	if len(where) > 0 {
+		query += " WHERE " + strings.Join(where, " AND ")
 	}
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(
 		&stats.Total, &stats.Open, &stats.NeedsAction, &stats.Critical, &stats.High, &stats.Ignored, &stats.Resolved,
