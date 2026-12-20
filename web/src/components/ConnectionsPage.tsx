@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api';
+import { MCPSection } from './MCPSection';
 import type {
   GrafanaAuthType,
   GrafanaConnection,
@@ -1266,6 +1267,8 @@ export function ConnectionsPage({
           }));
         }}
       />
+
+      <MCPSection projects={projects} />
     </div>
   );
 }

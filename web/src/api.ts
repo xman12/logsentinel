@@ -19,6 +19,10 @@ import type {
   ScanRun,
   TrackerConnection,
   TrackerQueue,
+  MCPServer,
+  MCPTestResult,
+  ChatSession,
+  ChatSessionDetail,
 } from './types';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -351,4 +355,62 @@ export const api = {
       `/api/tracker-connections/${id}/test`,
       { method: 'POST' }
     ),
+
+  // MCP servers
+  listMCPServers: () => request<MCPServer[]>('/api/mcp-servers'),
+  createMCPServer: (body: Partial<MCPServer>) =>
+    request<MCPServer>('/api/mcp-servers', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateMCPServer: (id: string, body: Partial<MCPServer>) =>
+    request<MCPServer>(`/api/mcp-servers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteMCPServer: (id: string) =>
+    request<void>(`/api/mcp-servers/${id}`, { method: 'DELETE' }),
+  testMCPServerDirect: (body: Partial<MCPServer>) =>
+    request<MCPTestResult>('/api/mcp-servers/test', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  testMCPServerSaved: (id: string) =>
+    request<MCPTestResult>(`/api/mcp-servers/${id}/test`, { method: 'POST' }),
+
+  // Investigation chat
+  listChatSessions: () => request<ChatSession[]>('/api/chat/sessions'),
+  createChatSession: (body: {
+    project_id: string;
+    extra_project_ids?: string[];
+    llm_profile_id?: string;
+    title?: string;
+  }) =>
+    request<ChatSessionDetail>('/api/chat/sessions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getChatSession: (id: string) => request<ChatSessionDetail>(`/api/chat/sessions/${id}`),
+  updateChatSession: (
+    id: string,
+    body: {
+      title?: string;
+      project_id?: string;
+      extra_project_ids?: string[];
+      llm_profile_id?: string;
+    }
+  ) =>
+    request<ChatSession>(`/api/chat/sessions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteChatSession: (id: string) =>
+    request<void>(`/api/chat/sessions/${id}`, { method: 'DELETE' }),
+  sendChatMessage: (id: string, body: { content: string; llm_profile_id?: string }) =>
+    request<ChatSessionDetail>(`/api/chat/sessions/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  cancelChatSession: (id: string) =>
+    request<ChatSessionDetail>(`/api/chat/sessions/${id}/cancel`, { method: 'POST' }),
 };

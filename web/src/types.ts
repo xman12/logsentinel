@@ -149,6 +149,7 @@ export interface Project {
   llm_profile_id: string;
   fix_llm_profile_id?: string;
   related_project_ids?: string[];
+  mcp_server_ids?: string[];
   poll_interval_sec: number;
   lookback_minutes: number;
   enabled: boolean;
@@ -396,4 +397,85 @@ export interface LLMUsageStats {
   by_model: LLMUsageBucket[];
   by_purpose: LLMUsageBucket[];
   recent: LLMUsageEvent[];
+}
+
+export type MCPTransportType = 'http' | 'stdio';
+export type MCPToolPolicy = 'all_except_disabled' | 'allowlist';
+
+export interface MCPToolInfo {
+  name: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+  read_only_hint?: boolean;
+  destructive_hint?: boolean;
+}
+
+export interface MCPServer {
+  id: string;
+  name: string;
+  description?: string;
+  transport: MCPTransportType;
+  url?: string;
+  headers?: Record<string, string>;
+  header_keys?: string[];
+  has_headers: boolean;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  env_keys?: string[];
+  has_env: boolean;
+  tool_policy: MCPToolPolicy;
+  allowed_tools: string[];
+  disabled_tools: string[];
+  cached_tools: MCPToolInfo[];
+  timeout_sec: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MCPTestResult {
+  ok: boolean;
+  tools?: MCPToolInfo[];
+  total_count?: number;
+  allowed_count?: number;
+  server?: MCPServer;
+  error?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  project_id: string;
+  project_name?: string;
+  extra_project_ids: string[];
+  llm_profile_id: string;
+  llm_profile_name?: string;
+  status: 'idle' | 'running' | 'error' | string;
+  status_text?: string;
+  live_steps: AgentStep[];
+  last_error?: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  steps: AgentStep[];
+  model_used?: string;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  calls?: number;
+  tokens_estimated?: boolean;
+  error?: string;
+  created_at: string;
+}
+
+export interface ChatSessionDetail extends ChatSession {
+  messages: ChatMessage[];
 }

@@ -9,6 +9,7 @@ const PURPOSE_LABELS: Record<string, string> = {
   reanalyze: 'Переанализ',
   manual: 'Ручной тест',
   metric_analyze: 'Аномалии графиков',
+  investigation_chat: 'Чат расследований',
 };
 
 function formatTokens(n: number): string {

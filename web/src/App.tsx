@@ -5,6 +5,7 @@ import {
   Coins,
   FlaskConical,
   FolderGit2,
+  MessagesSquare,
   Plug,
   Search,
   ShieldAlert,
@@ -13,6 +14,7 @@ import {
   Waypoints,
 } from 'lucide-react';
 import { IncidentsPage } from './components/IncidentsPage';
+import { ChatPage } from './components/ChatPage';
 import { MetricsPage } from './components/MetricsPage';
 import { ProjectsPage } from './components/ProjectsPage';
 import { ConnectionsPage } from './components/ConnectionsPage';
@@ -22,7 +24,7 @@ import { LogSearchPage } from './components/LogSearchPage';
 import { TracesPage } from './components/TracesPage';
 import { useIncidentAlerts } from './incidentAlerts';
 
-type Tab = 'incidents' | 'search' | 'traces' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
+type Tab = 'incidents' | 'chat' | 'search' | 'traces' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
@@ -35,6 +37,7 @@ export function App() {
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'incidents', label: 'Инциденты', icon: <ShieldAlert className="w-4 h-4" /> },
+    { id: 'chat', label: 'Расследование', icon: <MessagesSquare className="w-4 h-4" /> },
     { id: 'search', label: 'Поиск логов', icon: <Search className="w-4 h-4" /> },
     { id: 'traces', label: 'Трейсы', icon: <Waypoints className="w-4 h-4" /> },
     { id: 'metrics', label: 'Графики', icon: <BarChart3 className="w-4 h-4" /> },
@@ -120,6 +123,7 @@ export function App() {
       {/* Main content */}
       <main className="flex-1 p-5 md:p-8 max-w-6xl w-full mx-auto">
         {tab === 'incidents' && <IncidentsPage />}
+        {tab === 'chat' && <ChatPage onOpenConnections={() => setTab('connections')} />}
         {tab === 'search' && <LogSearchPage />}
         {tab === 'traces' && <TracesPage />}
         {tab === 'metrics' && <MetricsPage />}

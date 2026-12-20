@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +61,33 @@ func (c *Client) Status(ctx context.Context) LoginStatus {
 	return c.loginStatus(ctx)
 }
 
+func (c *Client) resolveBin() (string, error) {
+	if path, err := exec.LookPath(c.Bin); err == nil {
+		return path, nil
+	}
+	if !strings.Contains(c.Bin, "/") {
+		home, _ := os.UserHomeDir()
+		dirs := []string{
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".npm-global", "bin"),
+			filepath.Join(home, ".volta", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			"/opt/homebrew/bin",
+			"/usr/local/bin",
+		}
+		for _, dir := range dirs {
+			if dir == "" || strings.HasPrefix(dir, "/.") {
+				continue
+			}
+			cand := filepath.Join(dir, c.Bin)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return cand, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("команда %q не найдена. Установите Codex CLI (`npm i -g @openai/codex`) в окружении, где запущен LogSentinel (если сервис в Docker — запустите локально или добавьте CLI в образ), или задайте LOGSENTINEL_CODEX_BIN", c.Bin)
+}
+
 // Begin starts `codex login --device-auth` and waits until the link and code appear.
 func (c *Client) Begin(ctx context.Context) (LoginStatus, error) {
 	if err := os.MkdirAll(c.Home, 0o700); err != nil {
@@ -74,12 +102,13 @@ func (c *Client) Begin(ctx context.Context) (LoginStatus, error) {
 		c.mu.Unlock()
 		return st, nil
 	}
-	if _, err := exec.LookPath(c.Bin); err != nil {
+	binPath, err := c.resolveBin()
+	if err != nil {
 		c.mu.Unlock()
-		return LoginStatus{}, fmt.Errorf("команда %q не найдена. Установите Codex CLI или задайте LOGSENTINEL_CODEX_BIN", c.Bin)
+		return LoginStatus{}, err
 	}
 	runCtx, cancel := context.WithTimeout(context.Background(), 16*time.Minute)
-	cmd := exec.CommandContext(runCtx, c.Bin, "login", "--device-auth")
+	cmd := exec.CommandContext(runCtx, binPath, "login", "--device-auth")
 	cmd.Env = c.env()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -130,7 +159,11 @@ func (c *Client) Logout(ctx context.Context) LoginStatus {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Bin, "logout")
+	binPath, err := c.resolveBin()
+	if err != nil {
+		return LoginStatus{Error: err.Error()}
+	}
+	cmd := exec.CommandContext(ctx, binPath, "logout")
 	cmd.Env = c.env()
 	out, err := cmd.CombinedOutput()
 	st := c.loginStatus(ctx)
@@ -145,41 +178,94 @@ func (c *Client) Logout(ctx context.Context) LoginStatus {
 
 // Edit runs Codex in dir with permission to change files. The caller commits.
 func (c *Client) Edit(ctx context.Context, dir, modelName, prompt string, onStep func([]model.AgentStep)) (Result, error) {
-	return c.exec(ctx, dir, modelName, prompt, "workspace-write", onStep)
+	return c.exec(ctx, dir, modelName, prompt, "workspace-write", "", "", onStep)
 }
 
-func (c *Client) exec(ctx context.Context, dir, modelName, prompt, sandbox string, onStep func([]model.AgentStep)) (Result, error) {
-	if _, err := exec.LookPath(c.Bin); err != nil {
-		return Result{}, fmt.Errorf("команда %q не найдена. Установите Codex CLI или задайте LOGSENTINEL_CODEX_BIN", c.Bin)
+// Investigate runs Codex in read-only sandbox mode with an ephemeral MCP bridge
+// exposing LogSentinel's tools (product MCP servers, Loki, Jaeger, Prometheus, related repos).
+func (c *Client) Investigate(ctx context.Context, dir, modelName, prompt, mcpURL, mcpToken string, onStep func([]model.AgentStep)) (Result, error) {
+	if strings.TrimSpace(dir) == "" {
+		tmpWork, err := os.MkdirTemp("", "logsentinel-codex-work-*")
+		if err != nil {
+			return Result{}, err
+		}
+		defer os.RemoveAll(tmpWork)
+		dir = tmpWork
+	}
+	return c.exec(ctx, dir, modelName, prompt, "read-only", mcpURL, mcpToken, onStep)
+}
+
+func (c *Client) exec(ctx context.Context, dir, modelName, prompt, sandbox, mcpURL, mcpToken string, onStep func([]model.AgentStep)) (Result, error) {
+	binPath, err := c.resolveBin()
+	if err != nil {
+		return Result{}, err
 	}
 	args := []string{
 		"exec", "--json", "--ephemeral", "--skip-git-repo-check",
 		"--sandbox", sandbox, "--color", "never",
 		"--cd", dir,
 	}
+	if strings.TrimSpace(mcpURL) != "" {
+		args = append(args,
+			"-c", fmt.Sprintf("mcp_servers.logsentinel.url=%q", mcpURL),
+			"-c", `mcp_servers.logsentinel.bearer_token_env_var="LOGSENTINEL_MCP_TOKEN"`,
+		)
+	}
 	if strings.TrimSpace(modelName) != "" {
 		args = append(args, "--model", strings.TrimSpace(modelName))
 	}
 	args = append(args, "-")
-	cmd := exec.CommandContext(ctx, c.Bin, args...)
+	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Dir = dir
-	cmd.Env = c.env()
+	env := c.env()
+	if strings.TrimSpace(mcpToken) != "" {
+		env = append(env, "LOGSENTINEL_MCP_TOKEN="+mcpToken)
+	}
+	cmd.Env = env
 	cmd.Stdin = strings.NewReader(prompt)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return Result{}, err
+	}
+	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err := cmd.Run()
-	summary, steps, usage, failure := ParseExecJSONL(stdout.String() + "\n" + stderr.String())
-	if onStep != nil && len(steps) > 0 {
+
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("start codex exec: %w", err)
+	}
+
+	var allOut strings.Builder
+	var liveSteps []model.AgentStep
+	sc := bufio.NewScanner(stdoutPipe)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		allOut.WriteString(line)
+		allOut.WriteByte('\n')
+		if onStep != nil {
+			_, stepDelta, _, _ := ParseExecJSONL(line)
+			if len(stepDelta) > 0 {
+				liveSteps = append(liveSteps, stepDelta...)
+				cp := make([]model.AgentStep, len(liveSteps))
+				copy(cp, liveSteps)
+				onStep(cp)
+			}
+		}
+	}
+
+	waitErr := cmd.Wait()
+	summary, steps, usage, failure := ParseExecJSONL(allOut.String() + "\n" + stderr.String())
+	if onStep != nil && len(steps) > 0 && len(liveSteps) == 0 {
 		onStep(steps)
 	}
 	if failure != "" {
 		return Result{Summary: summary, Steps: steps, Usage: usage, Calls: 1}, fmt.Errorf("%s", failure)
 	}
-	if err != nil {
+	if waitErr != nil {
 		tail := strings.TrimSpace(stderr.String())
 		if tail == "" {
-			tail = err.Error()
+			tail = waitErr.Error()
 		}
 		return Result{Summary: summary, Steps: steps, Usage: usage, Calls: 1}, fmt.Errorf("codex exec: %s", clip(tail, 500))
 	}
@@ -189,10 +275,14 @@ func (c *Client) exec(ctx context.Context, dir, modelName, prompt, sandbox strin
 func (c *Client) loginStatus(ctx context.Context) LoginStatus {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if _, err := exec.LookPath(c.Bin); err != nil {
-		return LoginStatus{Error: fmt.Sprintf("команда %q не найдена", c.Bin)}
+	binPath, err := c.resolveBin()
+	if err != nil {
+		return LoginStatus{Error: err.Error()}
 	}
-	cmd := exec.CommandContext(ctx, c.Bin, "login", "status")
+	if strings.TrimSpace(c.Home) != "" {
+		_ = os.MkdirAll(c.Home, 0o700)
+	}
+	cmd := exec.CommandContext(ctx, binPath, "login", "status")
 	cmd.Env = c.env()
 	out, err := cmd.CombinedOutput()
 	detail := safeStatus(string(out))

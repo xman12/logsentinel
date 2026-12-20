@@ -179,6 +179,7 @@ type Project struct {
 	LLMProfileID        string     `json:"llm_profile_id"`
 	FixLLMProfileID     string     `json:"fix_llm_profile_id,omitempty"`
 	RelatedProjectIDs   []string   `json:"related_project_ids"`
+	MCPServerIDs        []string   `json:"mcp_server_ids"`
 	PollIntervalSec     int        `json:"poll_interval_sec"`
 	LookbackMinutes     int        `json:"lookback_minutes"`
 	Enabled             bool       `json:"enabled"`
@@ -480,4 +481,88 @@ type LLMUsageStats struct {
 	ByModel          []LLMUsageBucket `json:"by_model"`
 	ByPurpose        []LLMUsageBucket `json:"by_purpose"`
 	Recent           []LLMUsageEvent  `json:"recent"`
+}
+
+type MCPTransportType string
+
+const (
+	MCPTransportHTTP  MCPTransportType = "http"
+	MCPTransportStdio MCPTransportType = "stdio"
+)
+
+type MCPToolPolicy string
+
+const (
+	MCPToolPolicyAllExceptDisabled MCPToolPolicy = "all_except_disabled"
+	MCPToolPolicyAllowlist         MCPToolPolicy = "allowlist"
+)
+
+type MCPToolInfo struct {
+	Name            string         `json:"name"`
+	Description     string         `json:"description,omitempty"`
+	InputSchema     map[string]any `json:"input_schema,omitempty"`
+	ReadOnlyHint    *bool          `json:"read_only_hint,omitempty"`
+	DestructiveHint *bool          `json:"destructive_hint,omitempty"`
+}
+
+type MCPServer struct {
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Description   string            `json:"description,omitempty"`
+	Transport     MCPTransportType  `json:"transport"`
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	HeaderKeys    []string          `json:"header_keys,omitempty"`
+	HasHeaders    bool              `json:"has_headers"`
+	Command       string            `json:"command,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	EnvKeys       []string          `json:"env_keys,omitempty"`
+	HasEnv        bool              `json:"has_env"`
+	ToolPolicy    MCPToolPolicy     `json:"tool_policy"`
+	AllowedTools  []string          `json:"allowed_tools"`
+	DisabledTools []string          `json:"disabled_tools"`
+	CachedTools   []MCPToolInfo     `json:"cached_tools"`
+	TimeoutSec    int               `json:"timeout_sec"`
+	Enabled       bool              `json:"enabled"`
+	CreatedAt     time.Time         `json:"created_at"`
+	UpdatedAt     time.Time         `json:"updated_at"`
+}
+
+type ChatSession struct {
+	ID              string      `json:"id"`
+	Title           string      `json:"title"`
+	ProjectID       string      `json:"project_id"`
+	ProjectName     string      `json:"project_name,omitempty"`
+	ExtraProjectIDs []string    `json:"extra_project_ids"`
+	LLMProfileID    string      `json:"llm_profile_id"`
+	LLMProfileName  string      `json:"llm_profile_name,omitempty"`
+	Status          string      `json:"status"`
+	StatusText      string      `json:"status_text,omitempty"`
+	LiveSteps       []AgentStep `json:"live_steps"`
+	LastError       string      `json:"last_error,omitempty"`
+	MessageCount    int         `json:"message_count"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+}
+
+type ChatMessage struct {
+	ID               string      `json:"id"`
+	SessionID        string      `json:"session_id"`
+	Role             string      `json:"role"`
+	Content          string      `json:"content"`
+	Steps            []AgentStep `json:"steps"`
+	ModelUsed        string      `json:"model_used,omitempty"`
+	PromptTokens     int         `json:"prompt_tokens,omitempty"`
+	CompletionTokens int         `json:"completion_tokens,omitempty"`
+	TotalTokens      int         `json:"total_tokens,omitempty"`
+	Calls            int         `json:"calls,omitempty"`
+	TokensEstimated  bool        `json:"tokens_estimated,omitempty"`
+	Error            string      `json:"error,omitempty"`
+	CreatedAt        time.Time   `json:"created_at"`
+}
+
+type ChatSessionDetail struct {
+	ChatSession
+	Messages []ChatMessage `json:"messages"`
 }

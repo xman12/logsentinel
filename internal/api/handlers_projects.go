@@ -49,6 +49,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if !s.relatedProjectsExist(w, r, req.ID, req.RelatedProjectIDs) {
 		return
 	}
+	if !s.mcpServersExist(w, r, req.MCPServerIDs) {
+		return
+	}
 	created, err := s.store.CreateProject(r.Context(), req)
 	if err != nil {
 		mapStoreError(w, err)
@@ -73,6 +76,9 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.relatedProjectsExist(w, r, req.ID, req.RelatedProjectIDs) {
+		return
+	}
+	if !s.mcpServersExist(w, r, req.MCPServerIDs) {
 		return
 	}
 	updated, err := s.store.UpdateProject(r.Context(), req)
@@ -395,6 +401,25 @@ func (s *Server) fixLLMExists(w http.ResponseWriter, r *http.Request, id string)
 	if _, err := s.store.GetLLMProfile(r.Context(), id, false); err != nil {
 		writeError(w, http.StatusBadRequest, "профиль LLM для исправления не найден")
 		return false
+	}
+	return true
+}
+
+func (s *Server) mcpServersExist(w http.ResponseWriter, r *http.Request, ids []string) bool {
+	seen := map[string]struct{}{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if _, err := s.store.GetMCPServer(r.Context(), id, false); err != nil {
+			writeError(w, http.StatusBadRequest, "MCP-сервер не найден")
+			return false
+		}
 	}
 	return true
 }

@@ -12,13 +12,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../api';
-import type { GrafanaConnection, LLMProfile, LogEntry, LokiDatasource, Project, ScanRun } from '../types';
+import type { GrafanaConnection, LLMProfile, LogEntry, LokiDatasource, MCPServer, Project, ScanRun } from '../types';
 import { formatTime } from './badges';
 
 export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [grafanas, setGrafanas] = useState<GrafanaConnection[]>([]);
   const [llms, setLlms] = useState<LLMProfile[]>([]);
+  const [mcpServers, setMcpServers] = useState<MCPServer[]>([]);
   const [runs, setRuns] = useState<ScanRun[]>([]);
   const [datasources, setDatasources] = useState<LokiDatasource[]>([]);
   const [localRepos, setLocalRepos] = useState<{
@@ -40,6 +41,7 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
   const [llmId, setLlmId] = useState('');
   const [fixLlmId, setFixLlmId] = useState('');
   const [relatedIds, setRelatedIds] = useState<string[]>([]);
+  const [mcpIds, setMcpIds] = useState<string[]>([]);
   const [pollSec, setPollSec] = useState(120);
   const [lookbackMin, setLookbackMin] = useState(15);
 
@@ -65,18 +67,20 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
   } | null>(null);
 
   const load = async () => {
-    const [p, g, l, r, lr] = await Promise.all([
+    const [p, g, l, r, lr, mcps] = await Promise.all([
       api.listProjects(),
       api.listGrafana(),
       api.listLLMProfiles(),
       api.listScanRuns(),
       api.listLocalRepos().catch(() => ({ root: '/repos', available: false, repos: [] })),
+      api.listMCPServers().catch(() => [] as MCPServer[]),
     ]);
     setProjects(p);
     setGrafanas(g);
     setLlms(l);
     setRuns(r);
     setLocalRepos(lr);
+    setMcpServers(mcps);
     if (!grafanaId && g.length > 0) setGrafanaId(g[0].id);
     if (!llmId && l.length > 0) setLlmId(l[0].id);
   };
@@ -202,12 +206,14 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
         llm_profile_id: llmId,
         fix_llm_profile_id: fixLlmId,
         related_project_ids: relatedIds,
+        mcp_server_ids: mcpIds,
         poll_interval_sec: pollSec,
         lookback_minutes: lookbackMin,
         enabled: true,
       });
       setName('');
       setRelatedIds([]);
+      setMcpIds([]);
       setGitlabUrl('');
       setGitlabToken('');
       setExcludesText('');
@@ -266,6 +272,15 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
   const setRelated = async (p: Project, ids: string[]) => {
     try {
       await api.updateProject(p.id, { ...p, related_project_ids: ids });
+      await load();
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  };
+
+  const setProjectMCPs = async (p: Project, ids: string[]) => {
+    try {
+      await api.updateProject(p.id, { ...p, mcp_server_ids: ids });
       await load();
     } catch (e) {
       alert((e as Error).message);
@@ -543,6 +558,40 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                       className="rounded accent-indigo-500"
                     />
                     {project.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="text-xs text-slate-400 mb-1">MCP-серверы проекта</div>
+            <p className="text-[11px] text-slate-500 mb-2">
+              Продуктовые MCP-серверы, доступные ИИ в чате «Расследование» при разборе обращений по этому проекту.
+            </p>
+            {mcpServers.length === 0 ? (
+              <p className="text-[11px] text-slate-500">
+                MCP-серверы пока не добавлены — настройте их во вкладке «Подключения».
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {mcpServers.map((srv) => (
+                  <label
+                    key={srv.id}
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={mcpIds.includes(srv.id)}
+                      onChange={(e) =>
+                        setMcpIds((prev) =>
+                          e.target.checked ? [...prev, srv.id] : prev.filter((id) => id !== srv.id)
+                        )
+                      }
+                      className="rounded accent-emerald-500"
+                    />
+                    {srv.name}
+                    <span className="text-[10px] text-slate-500 uppercase">{srv.transport}</span>
                   </label>
                 ))}
               </div>
@@ -856,6 +905,41 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                               </label>
                             );
                           })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-2">
+                    <div className="text-xs text-slate-400 mb-1">MCP-серверы продукта (для чата расследований)</div>
+                    {mcpServers.length === 0 ? (
+                      <p className="text-[11px] text-slate-500">
+                        Нет настроенных MCP-серверов (добавляются во вкладке «Подключения»).
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {mcpServers.map((srv) => {
+                          const checked = (p.mcp_server_ids || []).includes(srv.id);
+                          return (
+                            <label
+                              key={srv.id}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const current = p.mcp_server_ids || [];
+                                  const next = checked
+                                    ? current.filter((id) => id !== srv.id)
+                                    : [...current, srv.id];
+                                  void setProjectMCPs(p, next);
+                                }}
+                                className="rounded accent-emerald-500"
+                              />
+                              {srv.name}
+                              {!srv.enabled && <span className="text-[10px] text-slate-500">(выкл)</span>}
+                            </label>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

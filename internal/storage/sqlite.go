@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	llm_profile_id TEXT NOT NULL,
 	fix_llm_profile_id TEXT NOT NULL DEFAULT '',
 	related_project_ids TEXT NOT NULL DEFAULT '[]',
+	mcp_server_ids TEXT NOT NULL DEFAULT '[]',
 	poll_interval_sec INTEGER NOT NULL DEFAULT 120,
 	lookback_minutes INTEGER NOT NULL DEFAULT 15,
 	enabled INTEGER NOT NULL DEFAULT 1,
@@ -192,6 +193,7 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE incidents ADD COLUMN fix_url TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN fix_llm_profile_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN related_project_ids TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE projects ADD COLUMN mcp_server_ids TEXT NOT NULL DEFAULT '[]'`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -268,6 +270,65 @@ CREATE TABLE IF NOT EXISTS tracker_connections (
 	updated_at DATETIME NOT NULL
 );`
 	if _, err := s.db.Exec(trackerSchema); err != nil {
+		return err
+	}
+
+	mcpAndChatSchema := `
+CREATE TABLE IF NOT EXISTS mcp_servers (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	transport TEXT NOT NULL DEFAULT 'http',
+	url TEXT NOT NULL DEFAULT '',
+	headers_enc TEXT NOT NULL DEFAULT '',
+	command TEXT NOT NULL DEFAULT '',
+	args_json TEXT NOT NULL DEFAULT '[]',
+	env_enc TEXT NOT NULL DEFAULT '',
+	tool_policy TEXT NOT NULL DEFAULT 'all_except_disabled',
+	allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+	disabled_tools_json TEXT NOT NULL DEFAULT '[]',
+	cached_tools_json TEXT NOT NULL DEFAULT '[]',
+	timeout_sec INTEGER NOT NULL DEFAULT 30,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_sessions (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT '',
+	project_id TEXT NOT NULL,
+	extra_project_ids_json TEXT NOT NULL DEFAULT '[]',
+	llm_profile_id TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'idle',
+	status_text TEXT NOT NULL DEFAULT '',
+	live_steps_json TEXT NOT NULL DEFAULT '[]',
+	last_error TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL,
+	FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	role TEXT NOT NULL,
+	content TEXT NOT NULL DEFAULT '',
+	steps_json TEXT NOT NULL DEFAULT '[]',
+	model_used TEXT NOT NULL DEFAULT '',
+	prompt_tokens INTEGER NOT NULL DEFAULT 0,
+	completion_tokens INTEGER NOT NULL DEFAULT 0,
+	total_tokens INTEGER NOT NULL DEFAULT 0,
+	calls INTEGER NOT NULL DEFAULT 0,
+	tokens_estimated INTEGER NOT NULL DEFAULT 0,
+	error TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL,
+	FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session_created ON chat_messages(session_id, created_at ASC);
+`
+	if _, err := s.db.Exec(mcpAndChatSchema); err != nil {
 		return err
 	}
 	return nil
@@ -594,12 +655,12 @@ func (s *Store) CreateProject(ctx context.Context, p model.Project) (model.Proje
 		INSERT INTO projects (
 			id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 			exclude_patterns_json, context_window_sec, context_lines,
-			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, fix_llm_profile_id, related_project_ids,
+			gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, fix_llm_profile_id, related_project_ids, mcp_server_ids,
 			poll_interval_sec, lookback_minutes, enabled, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs),
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs), encodeStringSlice(p.MCPServerIDs),
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
@@ -633,12 +694,12 @@ func (s *Store) UpdateProject(ctx context.Context, p model.Project) (model.Proje
 		UPDATE projects SET
 			name=?, grafana_connection_id=?, loki_datasource_uid=?, logql_query=?,
 			exclude_patterns_json=?, context_window_sec=?, context_lines=?,
-			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?, fix_llm_profile_id=?, related_project_ids=?,
+			gitlab_repo_url=?, gitlab_token_enc=?, git_branch=?, llm_profile_id=?, fix_llm_profile_id=?, related_project_ids=?, mcp_server_ids=?,
 			poll_interval_sec=?, lookback_minutes=?, enabled=?, updated_at=?
 		WHERE id=?`,
 		p.Name, p.GrafanaConnectionID, p.LokiDatasourceUID, p.LogQLQuery,
 		string(excludesJSON), p.ContextWindowSec, p.ContextLines,
-		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs),
+		p.GitLabRepoURL, encToken, p.GitBranch, p.LLMProfileID, p.FixLLMProfileID, encodeRelatedProjects(p.RelatedProjectIDs), encodeStringSlice(p.MCPServerIDs),
 		p.PollIntervalSec, p.LookbackMinutes, boolToInt(p.Enabled), p.UpdatedAt, p.ID,
 	)
 	if err != nil {
@@ -673,7 +734,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]model.Project, error) {
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
 		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
-		       COALESCE(related_project_ids, '[]'),
+		       COALESCE(related_project_ids, '[]'), COALESCE(mcp_server_ids, '[]'),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects ORDER BY created_at DESC`)
@@ -698,7 +759,7 @@ func (s *Store) GetProject(ctx context.Context, id string, includeSecret bool) (
 		SELECT id, name, grafana_connection_id, loki_datasource_uid, logql_query,
 		       exclude_patterns_json, context_window_sec, context_lines,
 		       gitlab_repo_url, gitlab_token_enc, git_branch, llm_profile_id, COALESCE(fix_llm_profile_id, ''),
-		       COALESCE(related_project_ids, '[]'),
+		       COALESCE(related_project_ids, '[]'), COALESCE(mcp_server_ids, '[]'),
 		       poll_interval_sec, lookback_minutes, enabled, last_scan_at,
 		       last_scan_status, last_scan_error, created_at, updated_at
 		FROM projects WHERE id=?`, id)
@@ -711,13 +772,13 @@ func (s *Store) GetProject(ctx context.Context, id string, includeSecret bool) (
 
 func scanProject(row scanner, box *crypto.Box, includeSecret bool) (model.Project, error) {
 	var p model.Project
-	var excludesJSON, encToken, relatedJSON string
+	var excludesJSON, encToken, relatedJSON, mcpJSON string
 	var enabled int
 	var lastScanAt sql.NullTime
 	err := row.Scan(
 		&p.ID, &p.Name, &p.GrafanaConnectionID, &p.LokiDatasourceUID, &p.LogQLQuery,
 		&excludesJSON, &p.ContextWindowSec, &p.ContextLines,
-		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID, &p.FixLLMProfileID, &relatedJSON,
+		&p.GitLabRepoURL, &encToken, &p.GitBranch, &p.LLMProfileID, &p.FixLLMProfileID, &relatedJSON, &mcpJSON,
 		&p.PollIntervalSec, &p.LookbackMinutes, &enabled, &lastScanAt,
 		&p.LastScanStatus, &p.LastScanError, &p.CreatedAt, &p.UpdatedAt,
 	)
@@ -733,6 +794,7 @@ func scanProject(row scanner, box *crypto.Box, includeSecret bool) (model.Projec
 	p.ExcludePatterns = []string{}
 	_ = json.Unmarshal([]byte(excludesJSON), &p.ExcludePatterns)
 	p.RelatedProjectIDs = decodeRelatedProjects(relatedJSON)
+	p.MCPServerIDs = decodeStringSlice(mcpJSON)
 	if includeSecret && encToken != "" && box != nil {
 		dec, err := box.Decrypt(encToken)
 		if err != nil {
@@ -758,6 +820,7 @@ func applyProjectDefaults(p *model.Project) {
 	}
 	p.FixLLMProfileID = strings.TrimSpace(p.FixLLMProfileID)
 	p.RelatedProjectIDs = normalizeRelatedProjects(p.RelatedProjectIDs, p.ID)
+	p.MCPServerIDs = normalizeStringSlice(p.MCPServerIDs)
 	if p.PollIntervalSec < 15 {
 		p.PollIntervalSec = 120
 	}

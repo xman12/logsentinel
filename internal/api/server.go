@@ -25,6 +25,7 @@ type Server struct {
 	webFS     fs.FS
 	mux       *http.ServeMux
 	fixRuns   sync.Map
+	chatRuns  sync.Map
 	codex     *codex.Client
 	cursor    *cursorcli.Client
 }
@@ -136,6 +137,24 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/tracker-connections/test", s.handleTestTrackerDirect)
 	s.mux.HandleFunc("POST /api/tracker-connections/{id}/test", s.handleTestTrackerSaved)
 	s.mux.HandleFunc("POST /api/incidents/{id}/tracker", s.handleCreateTrackerIssue)
+
+	// MCP servers
+	s.mux.HandleFunc("GET /api/mcp-servers", s.handleListMCPServers)
+	s.mux.HandleFunc("POST /api/mcp-servers", s.handleCreateMCPServer)
+	s.mux.HandleFunc("GET /api/mcp-servers/{id}", s.handleGetMCPServer)
+	s.mux.HandleFunc("PUT /api/mcp-servers/{id}", s.handleUpdateMCPServer)
+	s.mux.HandleFunc("DELETE /api/mcp-servers/{id}", s.handleDeleteMCPServer)
+	s.mux.HandleFunc("POST /api/mcp-servers/test", s.handleTestMCPServerDirect)
+	s.mux.HandleFunc("POST /api/mcp-servers/{id}/test", s.handleTestMCPServerSaved)
+
+	// Interactive investigation chat
+	s.mux.HandleFunc("GET /api/chat/sessions", s.handleListChatSessions)
+	s.mux.HandleFunc("POST /api/chat/sessions", s.handleCreateChatSession)
+	s.mux.HandleFunc("GET /api/chat/sessions/{id}", s.handleGetChatSession)
+	s.mux.HandleFunc("PATCH /api/chat/sessions/{id}", s.handleUpdateChatSession)
+	s.mux.HandleFunc("DELETE /api/chat/sessions/{id}", s.handleDeleteChatSession)
+	s.mux.HandleFunc("POST /api/chat/sessions/{id}/messages", s.handleSendChatMessage)
+	s.mux.HandleFunc("POST /api/chat/sessions/{id}/cancel", s.handleCancelChatSession)
 
 	// LLM usage / token spend
 	s.mux.HandleFunc("GET /api/usage/stats", s.handleLLMUsageStats)
