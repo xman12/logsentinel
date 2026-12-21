@@ -131,7 +131,7 @@ docker compose up -d --build
 
 По умолчанию сервис стартует на **[http://localhost:8080](http://localhost:8080)**.
 
-Образ собирается на `node:22-bookworm-slim`. В runtime уже есть `git`, Node.js/`npx`, **Codex CLI** (`codex`) и **Cursor CLI** (`agent`). Хостовые macOS-бинарники в Linux-контейнер не пробрасываются: вход в Cursor и Codex выполняется уже внутри контейнера.
+Образ собирается на `node:22-bookworm-slim`. В runtime есть `git` и Node.js/`npx`. **Codex CLI** (`codex`) и **Cursor CLI** (`agent`) ставятся во время сборки, если доступны npm registry и `cursor.com`. Если эти адреса закрыты, образ всё равно собирается: профили Codex/Cursor в UI покажут, что CLI не найден, а разбор, расследование и правка работают через обычные LLM-профили. Хостовые macOS-бинарники в Linux-контейнер не пробрасываются: вход в Cursor и Codex выполняется уже внутри контейнера.
 
 ### Выбор порта и папки с локальными проектами
 
@@ -143,9 +143,16 @@ LOGSENTINEL_PORT=8085 LOCAL_REPOS_DIR=~/code docker compose up -d --build
 
 Папка `LOCAL_REPOS_DIR` (по умолчанию `${HOME}/code`) монтируется внутрь контейнера в `/repos` с правом записи. Это нужно, чтобы «Исправить в ветке» могла создать ветку в `.git`. Рабочая копия и текущая ветка при этом не переключаются.
 
-Для профиля Codex CLI бинарник `codex` уже установлен в образе (`LOGSENTINEL_CODEX_BIN`). Сессия пишется в `/data/codex`.
+Для профиля Codex CLI нужен бинарник `codex` (`LOGSENTINEL_CODEX_BIN`). Если он попал в образ, сессия пишется в `/data/codex`.
 
-Для профиля Cursor CLI бинарник `agent` уже установлен в образе (`LOGSENTINEL_CURSOR_BIN`). Сессия пишется в `/data/cursor`. На macOS вне Docker вход общий с уже выполненным `agent login`.
+Для профиля Cursor CLI нужен бинарник `agent` (`LOGSENTINEL_CURSOR_BIN`). Если он попал в образ, сессия пишется в `/data/cursor`. На macOS вне Docker вход общий с уже выполненным `agent login`.
+
+Проверить, какие CLI оказались в собранном образе:
+
+```bash
+docker compose logs logsentinel | head
+docker exec logsentinel sh -c 'command -v codex; command -v agent; codex --version; agent --version'
+```
 
 Локальный MCP через stdio тоже запускается внутри контейнера, поэтому команда должна быть доступна в Linux-окружении образа (`npx`, `python3` и т.п.).
 
@@ -278,7 +285,7 @@ internal/
   tracker/              # Клиент Яндекс Трекера
   worker/               # Планировщик опроса проектов и графиков
 web/                    # Фронтенд (React + TypeScript + Vite + Tailwind CSS)
-Dockerfile              # Multi-stage сборка (Node + Go + Debian runtime с Codex CLI и Cursor CLI)
+Dockerfile              # Multi-stage сборка (Node + Go + Debian runtime; Codex CLI и Cursor CLI ставятся, если доступны)
 docker-compose.yml      # Готовый запуск LogSentinel (+ опциональный профиль ollama)
 Makefile                # Сборка, тесты, dev-режим и Docker-команды
 ```
