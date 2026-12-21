@@ -131,7 +131,7 @@ func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatR
 			Function: oaiFunction{
 				Name:        t.Name,
 				Description: t.Description,
-				Parameters:  t.Parameters,
+				Parameters:  SanitizeToolSchema(t.Parameters),
 			},
 		})
 	}

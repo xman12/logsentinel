@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"logsentinel/internal/llm"
 	"logsentinel/internal/model"
 )
 
@@ -289,25 +290,7 @@ func FilterTools(srv model.MCPServer, tools []model.MCPToolInfo) []model.MCPTool
 }
 
 func normalizeSchema(schema map[string]any) map[string]any {
-	if len(schema) == 0 {
-		return map[string]any{
-			"type":       "object",
-			"properties": map[string]any{},
-		}
-	}
-	out := make(map[string]any, len(schema)+1)
-	for k, v := range schema {
-		out[k] = v
-	}
-	if _, ok := out["type"]; !ok {
-		out["type"] = "object"
-	}
-	if out["type"] == "object" {
-		if _, ok := out["properties"]; !ok {
-			out["properties"] = map[string]any{}
-		}
-	}
-	return out
+	return llm.SanitizeToolSchema(schema)
 }
 
 func parseIDKey(raw json.RawMessage) (string, bool) {

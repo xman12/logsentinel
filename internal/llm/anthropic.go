@@ -143,7 +143,7 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 		tools = append(tools, anthropicTool{
 			Name:        t.Name,
 			Description: t.Description,
-			InputSchema: t.Parameters,
+			InputSchema: SanitizeToolSchema(t.Parameters),
 		})
 	}
 

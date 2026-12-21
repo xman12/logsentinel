@@ -30,7 +30,7 @@ func (p *OpenAICompatProvider) chatResponses(ctx context.Context, req ChatReques
 				"type":        "function",
 				"name":        tool.Name,
 				"description": tool.Description,
-				"parameters":  tool.Parameters,
+				"parameters":  SanitizeToolSchema(tool.Parameters),
 			})
 		}
 		payload["tools"] = tools
