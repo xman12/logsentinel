@@ -503,7 +503,11 @@ func (s *Store) CreateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 		p.ContextWindow = 0
 	}
 	if p.TimeoutSec <= 0 {
-		p.TimeoutSec = 120
+		if p.IsLocal {
+			p.TimeoutSec = 300
+		} else {
+			p.TimeoutSec = 120
+		}
 	}
 	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	p.CreatedAt = now
@@ -545,7 +549,11 @@ func (s *Store) UpdateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 		p.ContextWindow = 0
 	}
 	if p.TimeoutSec <= 0 {
-		p.TimeoutSec = 120
+		if p.IsLocal {
+			p.TimeoutSec = 300
+		} else {
+			p.TimeoutSec = 120
+		}
 	}
 	enc, err := s.box.Encrypt(key)
 	if err != nil {

@@ -61,13 +61,18 @@ type anthropicMessage struct {
 	Content []anthropicBlock `json:"content"`
 }
 
+type anthropicToolChoice struct {
+	Type string `json:"type"`
+}
+
 type anthropicReq struct {
-	Model       string             `json:"model"`
-	System      string             `json:"system,omitempty"`
-	Messages    []anthropicMessage `json:"messages"`
-	Tools       []anthropicTool    `json:"tools,omitempty"`
-	MaxTokens   int                `json:"max_tokens"`
-	Temperature float64            `json:"temperature"`
+	Model       string               `json:"model"`
+	System      string               `json:"system,omitempty"`
+	Messages    []anthropicMessage   `json:"messages"`
+	Tools       []anthropicTool      `json:"tools,omitempty"`
+	ToolChoice  *anthropicToolChoice `json:"tool_choice,omitempty"`
+	MaxTokens   int                  `json:"max_tokens"`
+	Temperature float64              `json:"temperature"`
 }
 
 type anthropicResp struct {
@@ -154,6 +159,9 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 		Tools:       tools,
 		MaxTokens:   maxTokens,
 		Temperature: req.Temperature,
+	}
+	if req.ToolChoice == "none" && len(tools) > 0 {
+		payload.ToolChoice = &anthropicToolChoice{Type: "none"}
 	}
 
 	bodyBytes, err := json.Marshal(payload)

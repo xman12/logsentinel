@@ -102,6 +102,15 @@ func validateLLMProfile(req *model.LLMProfile) error {
 	if req.MaxTokens < 0 {
 		req.MaxTokens = 0
 	}
+	if req.TimeoutSec < 0 {
+		req.TimeoutSec = 0
+	}
+	if req.TimeoutSec > 0 && req.TimeoutSec < 10 {
+		return fmt.Errorf("timeout_sec must be 0 (default) or at least 10")
+	}
+	if req.TimeoutSec > 1800 {
+		req.TimeoutSec = 1800
+	}
 	return nil
 }
 

@@ -34,6 +34,9 @@ func (p *OpenAICompatProvider) chatResponses(ctx context.Context, req ChatReques
 			})
 		}
 		payload["tools"] = tools
+		if req.ToolChoice != "" {
+			payload["tool_choice"] = req.ToolChoice
+		}
 	}
 
 	body, err := json.Marshal(payload)

@@ -71,6 +71,7 @@ type oaiChatReq struct {
 	Model       string       `json:"model"`
 	Messages    []oaiMessage `json:"messages"`
 	Tools       []oaiTool    `json:"tools,omitempty"`
+	ToolChoice  string       `json:"tool_choice,omitempty"`
 	Temperature float64      `json:"temperature"`
 	MaxTokens   int          `json:"max_tokens,omitempty"`
 }
@@ -142,6 +143,9 @@ func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatR
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
 	}
+	if req.ToolChoice != "" && len(tools) > 0 {
+		payload.ToolChoice = req.ToolChoice
+	}
 
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -160,6 +164,9 @@ func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatR
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
+		if ctx.Err() == nil && (strings.Contains(err.Error(), "Client.Timeout") || strings.Contains(err.Error(), "deadline exceeded")) {
+			return ChatResponse{}, fmt.Errorf("openai compat call: %w (таймаут запроса %dс: увеличьте «Таймаут запроса» в профиле LLM или уменьшите «Контекстное окно»)", err, int(p.httpClient.Timeout.Seconds()))
+		}
 		return ChatResponse{}, fmt.Errorf("openai compat call: %w", err)
 	}
 	defer resp.Body.Close()
@@ -167,6 +174,13 @@ func (p *OpenAICompatProvider) Chat(ctx context.Context, req ChatRequest) (ChatR
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return ChatResponse{}, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode == http.StatusBadRequest && payload.ToolChoice != "" && strings.Contains(strings.ToLower(string(respBytes)), "tool_choice") {
+		// Some older OpenAI-compatible servers reject tool_choice="none": fall back to omitting tools.
+		fallback := req
+		fallback.Tools = nil
+		fallback.ToolChoice = ""
+		return p.Chat(ctx, fallback)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		preview := strings.TrimSpace(string(respBytes))

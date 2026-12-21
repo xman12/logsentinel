@@ -195,11 +195,57 @@ func cloneMessages(in []Message) []Message {
 	return out
 }
 
+// CalibrateTokenScale updates a multiplicative calibration factor comparing our heuristic
+// EstimateRequestTokens count against the server's actual Usage.PromptTokens.
+// Keeping the factor in [1.0, 2.5] ensures we quickly adapt upward if a model's tokenizer
+// produces more tokens than our byte heuristic (e.g. JSON, Cyrillic, or chat template tools).
+func CalibrateTokenScale(prevScale float64, estimatedRawTokens, actualPromptTokens int) float64 {
+	if prevScale < 1.0 {
+		prevScale = 1.0
+	}
+	if estimatedRawTokens < 100 || actualPromptTokens <= 0 {
+		return prevScale
+	}
+	measured := float64(actualPromptTokens) / float64(estimatedRawTokens)
+	if measured < 1.0 {
+		measured = 1.0
+	}
+	if measured > 2.5 {
+		measured = 2.5
+	}
+	if measured > prevScale {
+		return measured
+	}
+	blended := prevScale*0.7 + measured*0.3
+	if blended < 1.0 {
+		return 1.0
+	}
+	return blended
+}
+
+func scaleTokens(raw int, tokenScale float64) int {
+	if tokenScale <= 1.0 {
+		return raw
+	}
+	return int(float64(raw)*tokenScale + 0.999)
+}
+
 // FitRequest compacts messages and clamps MaxTokens so the request safely fits within contextWindow.
 // It preserves tool_call / tool_result pairing and role ordering for OpenAI, Responses API, and Anthropic.
 func FitRequest(req ChatRequest, contextWindow int) (ChatRequest, FitStats) {
+	return FitRequestWithScale(req, contextWindow, 1.0)
+}
+
+// FitRequestWithScale behaves like FitRequest while scaling token estimates by tokenScale
+// (calibrated from prior server-reported Usage.PromptTokens). When compaction triggers, it
+// compacts down to ~70% of inputBudget (hysteresis) so local servers like llama.cpp/vLLM
+// don't suffer KV-cache invalidation on every subsequent turn.
+func FitRequestWithScale(req ChatRequest, contextWindow int, tokenScale float64) (ChatRequest, FitStats) {
 	if contextWindow < minContextWindow {
 		contextWindow = minContextWindow
+	}
+	if tokenScale < 1.0 {
+		tokenScale = 1.0
 	}
 	out := req
 	out.Messages = cloneMessages(req.Messages)
@@ -229,14 +275,20 @@ func FitRequest(req ChatRequest, contextWindow int) (ChatRequest, FitStats) {
 	stats := FitStats{
 		ContextWindow:      contextWindow,
 		InputBudget:        inputBudget,
-		InitialInputTokens: EstimateRequestTokens(out),
+		InitialInputTokens: scaleTokens(EstimateRequestTokens(out), tokenScale),
 	}
 
 	if stats.InitialInputTokens > inputBudget && len(out.Messages) > 0 {
-		compactMessages(&out, inputBudget, contextWindow, &stats)
+		// Compact with hysteresis: leave ~30% headroom so subsequent turns reuse KV cache
+		// instead of re-triggering compaction (and cache invalidation) on every single step.
+		targetBudget := inputBudget * 70 / 100
+		if targetBudget < 512 {
+			targetBudget = inputBudget
+		}
+		compactMessages(&out, targetBudget, inputBudget, contextWindow, tokenScale, &stats)
 	}
 
-	estInput := EstimateRequestTokens(out)
+	estInput := scaleTokens(EstimateRequestTokens(out), tokenScale)
 	stats.EstimatedInputTokens = estInput
 
 	// Clamp MaxTokens so estimatedInput + MaxTokens stays inside contextWindow.
@@ -254,7 +306,7 @@ func FitRequest(req ChatRequest, contextWindow int) (ChatRequest, FitStats) {
 	return out, stats
 }
 
-func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *FitStats) {
+func compactMessages(req *ChatRequest, targetBudget, hardBudget, contextWindow int, tokenScale float64, stats *FitStats) {
 	// Separate leading system messages from conversation body.
 	sysEnd := 0
 	for sysEnd < len(req.Messages) && req.Messages[sysEnd].Role == RoleSystem {
@@ -292,7 +344,7 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 
 	currentTokens := func() int {
 		req.Messages = rebuild()
-		return EstimateRequestTokens(*req)
+		return scaleTokens(EstimateRequestTokens(*req), tokenScale)
 	}
 
 	// Stage 1a: Shrink bulky tool outputs in older turns to compact head+tail snippets.
@@ -306,7 +358,7 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 			stats.Compacted = true
 		}
 	}
-	if currentTokens() <= inputBudget {
+	if currentTokens() <= targetBudget {
 		return
 	}
 
@@ -317,7 +369,7 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 			stats.Compacted = true
 		}
 	}
-	if currentTokens() <= inputBudget {
+	if currentTokens() <= targetBudget {
 		return
 	}
 
@@ -329,7 +381,7 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 		if len(units) >= 3 && units[len(units)-1].firstRole() == RoleUser && units[len(units)-2].isToolTurn {
 			keepTail = 2
 		}
-		for currentTokens() > inputBudget && len(units) > 1+keepTail {
+		for currentTokens() > targetBudget && len(units) > 1+keepTail {
 			dropped := units[1]
 			if lbl := dropped.summaryLabel(); lbl != "" {
 				droppedLabels = append(droppedLabels, lbl)
@@ -347,7 +399,7 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 				break
 			}
 		}
-		for currentTokens() > inputBudget && len(units) > 1 && lastUserIdx > 0 {
+		for currentTokens() > targetBudget && len(units) > 1 && lastUserIdx > 0 {
 			dropped := units[0]
 			if lbl := dropped.summaryLabel(); lbl != "" {
 				droppedLabels = append(droppedLabels, lbl)
@@ -371,11 +423,11 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 	if len(droppedLabels) > 0 {
 		attachDropSummary(units, droppedLabels)
 	}
-	if currentTokens() <= inputBudget {
+	if currentTokens() <= hardBudget {
 		return
 	}
 
-	// Stage 3: Shrink tool outputs in the remaining (recent) units proportionally to fit.
+	// Stage 3: Shrink tool outputs in the remaining (recent) units proportionally to fit hardBudget.
 	for _, capChars := range []int{2500, 1200, 500, 220} {
 		changed := false
 		for i := range units {
@@ -385,22 +437,22 @@ func compactMessages(req *ChatRequest, inputBudget, contextWindow int, stats *Fi
 				stats.Compacted = true
 			}
 		}
-		if changed && currentTokens() <= inputBudget {
+		if changed && currentTokens() <= hardBudget {
 			return
 		}
 	}
 
-	// Stage 4: Trim bulky user message(s) (keeping head + tail) if still above budget.
-	if excess := currentTokens() - inputBudget; excess > 0 {
-		trimLargestUserMessage(units, excess)
+	// Stage 4: Trim bulky user message(s) (keeping head + tail) if still above hardBudget.
+	if excess := currentTokens() - hardBudget; excess > 0 {
+		trimLargestUserMessage(units, int(float64(excess)/tokenScale)+1)
 		stats.TrimmedPrompt = true
 		stats.Compacted = true
 		req.Messages = rebuild()
 	}
 
 	// Final safety: if system prompt itself is still pushing us over budget, trim system message.
-	if excess := currentTokens() - inputBudget; excess > 0 && len(sysMsgs) > 0 {
-		excessChars := excess*3 + 120
+	if excess := currentTokens() - hardBudget; excess > 0 && len(sysMsgs) > 0 {
+		excessChars := int(float64(excess)/tokenScale)*3 + 120
 		for i := len(sysMsgs) - 1; i >= 0 && excessChars > 0; i-- {
 			curLen := len(sysMsgs[i].Content)
 			if curLen <= 400 {
@@ -617,11 +669,13 @@ func ParseContextLimitFromError(err error) int {
 }
 
 // ContextGuard wraps a Provider, proactively fitting every ChatRequest into the model's
-// context window and reactively compacting & retrying if the server still reports overflow.
+// context window (calibrated against real Usage.PromptTokens) and reactively compacting &
+// retrying if the server still reports overflow.
 type ContextGuard struct {
-	inner Provider
-	mu    sync.RWMutex
-	limit int
+	inner      Provider
+	mu         sync.RWMutex
+	limit      int
+	tokenScale float64
 }
 
 // NewContextGuard wraps inner with proactive and reactive context window protection.
@@ -630,8 +684,9 @@ func NewContextGuard(inner Provider, contextWindow int) *ContextGuard {
 		contextWindow = minContextWindow
 	}
 	return &ContextGuard{
-		inner: inner,
-		limit: contextWindow,
+		inner:      inner,
+		limit:      contextWindow,
+		tokenScale: 1.0,
 	}
 }
 
@@ -639,6 +694,12 @@ func (g *ContextGuard) Limit() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.limit
+}
+
+func (g *ContextGuard) state() (int, float64) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.limit, g.tokenScale
 }
 
 func (g *ContextGuard) setLowerLimit(next int) {
@@ -652,6 +713,15 @@ func (g *ContextGuard) setLowerLimit(next int) {
 	g.mu.Unlock()
 }
 
+func (g *ContextGuard) observeUsage(rawEstTokens int, usage Usage) {
+	if usage.PromptTokens <= 0 || usage.Estimated || rawEstTokens < 100 {
+		return
+	}
+	g.mu.Lock()
+	g.tokenScale = CalibrateTokenScale(g.tokenScale, rawEstTokens, usage.PromptTokens)
+	g.mu.Unlock()
+}
+
 func (g *ContextGuard) ModelName() string {
 	return g.inner.ModelName()
 }
@@ -662,12 +732,14 @@ func (g *ContextGuard) Test(ctx context.Context) (string, error) {
 
 func (g *ContextGuard) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	const maxOverflowRetries = 2
-	limit := g.Limit()
+	limit, scale := g.state()
 
 	for attempt := 0; attempt <= maxOverflowRetries; attempt++ {
-		fitted, stats := FitRequest(req, limit)
+		fitted, stats := FitRequestWithScale(req, limit, scale)
+		rawEst := EstimateRequestTokens(fitted)
 		resp, err := g.inner.Chat(ctx, fitted)
 		if err == nil {
+			g.observeUsage(rawEst, resp.Usage)
 			return resp, nil
 		}
 		if !IsContextLengthError(err) || attempt == maxOverflowRetries {
@@ -676,11 +748,8 @@ func (g *ContextGuard) Chat(ctx context.Context, req ChatRequest) (ChatResponse,
 
 		nextLimit := ParseContextLimitFromError(err)
 		if nextLimit > 0 && nextLimit < limit {
-			// Leave a little extra safety headroom when the server gives an exact limit.
 			limit = max(minContextWindow, nextLimit)
 		} else {
-			// Server didn't specify a smaller number (or our token estimate was optimistic):
-			// tighten by 30% relative to the estimated input + output that just failed.
 			failedTotal := stats.EstimatedInputTokens + fitted.MaxTokens
 			if failedTotal > 0 && failedTotal < limit {
 				limit = max(minContextWindow, failedTotal*70/100)

@@ -30,6 +30,7 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	}
 	ctxWindow := llm.EffectiveContextWindow(profile)
 	toolCap := llm.ToolOutputCharLimit(ctxWindow)
+	tokenScale := 1.0
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: userPrompt(profile, inc, repoNote)},
@@ -52,12 +53,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				Content: "Few steps remain. Stop searching. Apply the code change with replace_in_file, then call finish. If the fix is unsafe, call finish and explain why.",
 			})
 		}
-		req, fitStats := llm.FitRequest(llm.ChatRequest{
+		req, fitStats := llm.FitRequestWithScale(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       tools(),
 			Temperature: profile.Temperature,
 			MaxTokens:   budget,
-		}, ctxWindow)
+		}, ctxWindow, tokenScale)
 		if fitStats.Compacted {
 			messages = req.Messages
 			steps = append(steps, model.AgentStep{
@@ -67,9 +68,13 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 			})
 			report()
 		}
+		rawEst := llm.EstimateRequestTokens(req)
 		resp, err := provider.Chat(ctx, req)
 		if err != nil {
 			return out, err
+		}
+		if resp.Usage.PromptTokens > 0 && !resp.Usage.Estimated {
+			tokenScale = llm.CalibrateTokenScale(tokenScale, rawEst, resp.Usage.PromptTokens)
 		}
 		out.Calls++
 		out.Usage = out.Usage.Add(resp.Usage)
@@ -156,12 +161,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		Role:    llm.RoleUser,
 		Content: "Step limit reached. Do not search or read more files. Apply the remaining edit with replace_in_file or write_file, then call finish. If you cannot change the code safely, call finish and explain why in Russian.",
 	})
-	finalReq, finalFit := llm.FitRequest(llm.ChatRequest{
+	finalReq, finalFit := llm.FitRequestWithScale(llm.ChatRequest{
 		Messages:    messages,
 		Tools:       editTools(),
 		Temperature: profile.Temperature,
 		MaxTokens:   budget,
-	}, ctxWindow)
+	}, ctxWindow, tokenScale)
 	if finalFit.Compacted {
 		steps = append(steps, model.AgentStep{
 			Tool: "контекст",

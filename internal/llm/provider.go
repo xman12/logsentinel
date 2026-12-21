@@ -37,6 +37,7 @@ type ToolDefinition struct {
 type ChatRequest struct {
 	Messages    []Message
 	Tools       []ToolDefinition
+	ToolChoice  string // optional, e.g. "none" to keep tools in prefix cache while disallowing tool calls
 	Temperature float64
 	MaxTokens   int
 }

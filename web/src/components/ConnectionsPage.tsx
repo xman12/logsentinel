@@ -60,6 +60,7 @@ export function ConnectionsPage({
   const [lScrubPii, setLScrubPii] = useState(false);
   const [lContextWindow, setLContextWindow] = useState(0);
   const [lMaxTokens, setLMaxTokens] = useState(2048);
+  const [lTimeoutSec, setLTimeoutSec] = useState(300);
   const [lTest, setLTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const [lBusy, setLBusy] = useState(false);
   const [editingLLM, setEditingLLM] = useState<LLMProfile | null>(null);
@@ -198,6 +199,7 @@ export function ConnectionsPage({
     setLTest(null);
     setLContextWindow(0);
     setLMaxTokens(2048);
+    setLTimeoutSec(120);
     if (preset === 'ollama') {
       setLName('Local Ollama');
       setLProvider('openai_compat');
@@ -208,6 +210,7 @@ export function ConnectionsPage({
       setLUseTools(true);
       setLScrubPii(false);
       setLContextWindow(16384);
+      setLTimeoutSec(300);
     } else if (preset === 'vllm') {
       setLName('Local vLLM / LM Studio');
       setLProvider('openai_compat');
@@ -218,6 +221,7 @@ export function ConnectionsPage({
       setLUseTools(false);
       setLScrubPii(false);
       setLContextWindow(16384);
+      setLTimeoutSec(300);
     } else if (preset === 'openai') {
       setLName('OpenAI GPT-4o');
       setLProvider('openai_compat');
@@ -368,6 +372,7 @@ export function ConnectionsPage({
     setLScrubPii(false);
     setLContextWindow(0);
     setLMaxTokens(2048);
+    setLTimeoutSec(300);
     setLTest(null);
     setFixDraft(false);
     setFixAssign('');
@@ -385,6 +390,7 @@ export function ConnectionsPage({
     setLScrubPii(profile.scrub_pii);
     setLContextWindow(profile.context_window || 0);
     setLMaxTokens(profile.max_tokens || 2048);
+    setLTimeoutSec(profile.timeout_sec || (profile.is_local ? 300 : 120));
     setLTest(null);
     llmFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -488,7 +494,7 @@ export function ConnectionsPage({
         temperature: editingLLM?.temperature ?? 0.1,
         max_tokens: cliProvider ? 2048 : Math.max(256, lMaxTokens || 2048),
         context_window: cliProvider ? 0 : Math.max(0, lContextWindow || 0),
-        timeout_sec: editingLLM?.timeout_sec || 120,
+        timeout_sec: cliProvider ? 120 : Math.min(1800, Math.max(10, lTimeoutSec || (lLocal ? 300 : 120))),
       };
       if (editingLLM) {
         await api.updateLLMProfile(editingLLM.id, body);
@@ -967,7 +973,7 @@ export function ConnectionsPage({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs text-slate-400 mb-1">
                   Контекстное окно (токены, 0 = авто)
@@ -1008,7 +1014,7 @@ export function ConnectionsPage({
                   ))}
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  При приближении к лимиту старые выводы инструментов и шаги сжимаются автоматически. Для локальных моделей укажите фактический num_ctx / max_model_len.
+                  При приближении к лимиту старые выводы сжимаются до ~70% окна с сохранением KV-кеша.
                 </p>
               </div>
               <div>
@@ -1024,7 +1030,47 @@ export function ConnectionsPage({
                   className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
                 />
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Для разбора логов обычно 2048–4096; для reasoning-моделей при исправлении в ветке лучше 8192+. Если окно меньше, лимит автоматически ужмётся.
+                  Для разбора обычно 2048–4096; для reasoning-моделей при правке лучше 8192+.
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Таймаут запроса (сек.)
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  max={1800}
+                  step={30}
+                  value={lTimeoutSec}
+                  onChange={(e) => setLTimeoutSec(Math.min(1800, Math.max(10, Number(e.target.value) || 120)))}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {(
+                    [
+                      [120, '120с'],
+                      [300, '5м'],
+                      [600, '10м'],
+                      [900, '15м'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setLTimeoutSec(val)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] border transition ${
+                        lTimeoutSec === val
+                          ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Для локальных 30B+ моделей и большого контекста ставьте 300–600с.
                 </p>
               </div>
             </div>
@@ -1172,6 +1218,11 @@ export function ConnectionsPage({
                       {p.provider_type !== 'codex_cli' && p.provider_type !== 'cursor_cli' && p.max_tokens > 0 && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
                           OUT {formatContextWindow(p.max_tokens)}
+                        </span>
+                      )}
+                      {p.provider_type !== 'codex_cli' && p.provider_type !== 'cursor_cli' && p.timeout_sec > 0 && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400 border border-slate-700">
+                          {p.timeout_sec}s
                         </span>
                       )}
                     </div>

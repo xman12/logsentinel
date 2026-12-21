@@ -120,30 +120,37 @@ func runWithAPIProvider(ctx context.Context, in RunInput, tk *Toolkit, publish f
 	modelUsed := in.Profile.Model
 	ctxWindow := llm.EffectiveContextWindow(in.Profile)
 	toolCap := llm.ToolOutputCharLimit(ctxWindow)
+	tokenScale := 1.0
 
 	for step := 0; step < maxInvestigationSteps; step++ {
 		publish(tk.Steps(), fmt.Sprintf("Модель анализирует данные (шаг %d)", step+1))
 
 		reqTools := tools
+		toolChoice := ""
 		if step == maxInvestigationSteps-1 {
-			// On final step force synthesis without further tool calls.
-			reqTools = nil
+			// Keep tools in the prompt prefix and set tool_choice="none" so llama.cpp/vLLM/OpenAI
+			// reuse the KV prompt cache instead of re-prefilling tens of thousands of tokens.
+			if len(reqTools) > 0 {
+				toolChoice = "none"
+			}
 			messages = append(messages, llm.Message{
 				Role:    llm.RoleUser,
-				Content: "Достигнут лимит шагов расследования. Сформируй итоговое структурированное заключение на основе уже собранных данных.",
+				Content: "Достигнут лимит шагов расследования. Больше не вызывай инструменты. Сформируй итоговое структурированное заключение на основе уже собранных данных.",
 			})
 		}
 
-		req, fitStats := llm.FitRequest(llm.ChatRequest{
+		req, fitStats := llm.FitRequestWithScale(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       reqTools,
+			ToolChoice:  toolChoice,
 			Temperature: temp,
 			MaxTokens:   maxTokens,
-		}, ctxWindow)
+		}, ctxWindow, tokenScale)
 		if fitStats.Compacted {
 			messages = req.Messages
 			publish(tk.Steps(), fmt.Sprintf("Контекст сжат под окно модели (%d токенов)", fitStats.ContextWindow))
 		}
+		rawEst := llm.EstimateRequestTokens(req)
 
 		resp, err := provider.Chat(ctx, req)
 		if err != nil {
@@ -151,6 +158,9 @@ func runWithAPIProvider(ctx context.Context, in RunInput, tk *Toolkit, publish f
 		}
 		calls++
 		totalUsage = totalUsage.Add(resp.Usage)
+		if resp.Usage.PromptTokens > 0 && !resp.Usage.Estimated {
+			tokenScale = llm.CalibrateTokenScale(tokenScale, rawEst, resp.Usage.PromptTokens)
+		}
 		if resp.Model != "" {
 			modelUsed = resp.Model
 		}

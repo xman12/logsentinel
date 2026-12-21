@@ -247,3 +247,60 @@ func TestContextGuardRecoversFromServerOverflowError(t *testing.T) {
 		t.Fatalf("expected guard to learn lower limit <= 4096, got %d", guard.Limit())
 	}
 }
+
+func TestFitRequestHysteresisAvoidsNextTurnThrashing(t *testing.T) {
+	msgs := []Message{
+		{Role: RoleSystem, Content: "You are an investigator."},
+		{Role: RoleUser, Content: "Investigate slow payments."},
+	}
+	chunk := strings.Repeat("log line with order_id=12345 status=pending latency=540ms\n", 80)
+	for i := 0; i < 8; i++ {
+		id := fmt.Sprintf("c%d", i)
+		msgs = append(msgs,
+			Message{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: id, Name: "search_logs", Arguments: json.RawMessage(`{}`)}}},
+			Message{Role: RoleTool, ToolCallID: id, ToolName: "search_logs", Content: chunk},
+		)
+	}
+
+	fitted, stats := FitRequest(ChatRequest{Messages: msgs, MaxTokens: 1024}, 8192)
+	if !stats.Compacted {
+		t.Fatalf("expected compaction, stats=%+v", stats)
+	}
+	// After compaction, there should be noticeable headroom (< 85% of inputBudget)
+	// so the very next tool call doesn't immediately thrash the KV cache.
+	if stats.EstimatedInputTokens > stats.InputBudget*85/100 {
+		t.Fatalf("expected hysteresis headroom below 85%% of budget (%d), got %d", stats.InputBudget, stats.EstimatedInputTokens)
+	}
+
+	// Appending one more modest turn should fit WITHOUT triggering compaction again.
+	nextMsgs := append(fitted.Messages,
+		Message{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "c_next", Name: "read_file", Arguments: json.RawMessage(`{}`)}}},
+		Message{Role: RoleTool, ToolCallID: "c_next", ToolName: "read_file", Content: strings.Repeat("code line\n", 40)},
+	)
+	_, nextStats := FitRequest(ChatRequest{Messages: nextMsgs, MaxTokens: 1024}, 8192)
+	if nextStats.Compacted {
+		t.Fatalf("expected next turn to fit without re-compacting, stats=%+v", nextStats)
+	}
+}
+
+func TestCalibrateTokenScaleAdjustsFitRequest(t *testing.T) {
+	// Suppose our heuristic estimated 2000 tokens, but server reported 3400 actual prompt tokens (1.7x).
+	scale := CalibrateTokenScale(1.0, 2000, 3400)
+	if scale < 1.65 || scale > 1.75 {
+		t.Fatalf("unexpected calibrated scale: %.3f", scale)
+	}
+
+	msgs := []Message{
+		{Role: RoleSystem, Content: "sys"},
+		{Role: RoleUser, Content: strings.Repeat("абвгд 12345 json field ", 400)},
+	}
+	// Without scale (~3100 raw tokens) it fits in 8192; with 1.7x scale (~5300) it still fits;
+	// in 4096 window with 1.7x scale it must compact cleanly below budget.
+	_, stats := FitRequestWithScale(ChatRequest{Messages: msgs, MaxTokens: 1024}, 4096, scale)
+	if !stats.Compacted {
+		t.Fatalf("expected calibrated FitRequestWithScale to compact, stats=%+v", stats)
+	}
+	if stats.EstimatedInputTokens > stats.InputBudget {
+		t.Fatalf("calibrated estimated %d exceeds budget %d", stats.EstimatedInputTokens, stats.InputBudget)
+	}
+}

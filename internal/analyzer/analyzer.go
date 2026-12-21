@@ -206,26 +206,31 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 	}
 	tools := repoTools()
 	toolCap := llm.ToolOutputCharLimit(ctxWindow)
+	tokenScale := 1.0
 	steps := make([]model.AgentStep, 0)
 	var lastModel string
 
 	for step := 0; step < maxAgentSteps; step++ {
 		useToolsNow := tools
+		toolChoice := ""
 		if step == maxAgentSteps-1 {
-			// Force final JSON answer on the last allowed turn
-			useToolsNow = nil
+			// Keep tools in the prefix with tool_choice="none" to preserve KV cache on local servers.
+			if len(useToolsNow) > 0 {
+				toolChoice = "none"
+			}
 			messages = append(messages, llm.Message{
 				Role:    llm.RoleUser,
-				Content: "You have reached the tool call limit. Now produce the final JSON verdict based on everything you observed.",
+				Content: "You have reached the tool call limit. Do not call any more tools. Now produce the final JSON verdict based on everything you observed.",
 			})
 		}
 
-		req, fitStats := llm.FitRequest(llm.ChatRequest{
+		req, fitStats := llm.FitRequestWithScale(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       useToolsNow,
+			ToolChoice:  toolChoice,
 			Temperature: profile.Temperature,
 			MaxTokens:   profile.MaxTokens,
-		}, ctxWindow)
+		}, ctxWindow, tokenScale)
 		if fitStats.Compacted {
 			messages = req.Messages
 			steps = append(steps, model.AgentStep{
@@ -234,10 +239,14 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 					fitStats.ContextWindow, fitStats.InitialInputTokens, fitStats.EstimatedInputTokens, fitStats.ShrunkTools, fitStats.DroppedTurns),
 			})
 		}
+		rawEst := llm.EstimateRequestTokens(req)
 
 		resp, err := provider.Chat(ctx, req)
 		if err != nil {
 			return Verdict{}, err
+		}
+		if resp.Usage.PromptTokens > 0 && !resp.Usage.Estimated {
+			tokenScale = llm.CalibrateTokenScale(tokenScale, rawEst, resp.Usage.PromptTokens)
 		}
 		lastModel = resp.Model
 
