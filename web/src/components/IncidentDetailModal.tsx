@@ -197,6 +197,11 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
                       {incident.llm_tokens_estimated ? ' (оценка)' : ''}
                     </>
                   )}
+                  {incident.agent_steps?.some((st) => st.tool === 'context_compact' || st.tool === 'контекст') && (
+                    <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                      контекст сжат
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

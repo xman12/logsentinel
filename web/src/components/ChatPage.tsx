@@ -24,7 +24,7 @@ import type {
   MCPServer,
   Project,
 } from '../types';
-import { formatTime } from './badges';
+import { formatContextWindow, formatTime } from './badges';
 
 const EXAMPLE_PROMPTS = [
   'Клиент жалуется, что операция не прошла, хотя ошибок в UI не было. Проверь состояние в продукте через MCP, логи и код — в чём причина?',
@@ -33,15 +33,19 @@ const EXAMPLE_PROMPTS = [
 ];
 
 function profileBadge(p: LLMProfile): string {
+  const ctx =
+    p.provider_type !== 'codex_cli' && p.provider_type !== 'cursor_cli'
+      ? ` · CTX ${formatContextWindow(p.context_window > 0 ? p.context_window : p.effective_context_window)}`
+      : '';
   switch (p.provider_type) {
     case 'cursor_cli':
       return `${p.name} (Cursor CLI${p.model ? ` · ${p.model}` : ''})`;
     case 'codex_cli':
       return `${p.name} (Codex CLI${p.model ? ` · ${p.model}` : ''})`;
     case 'anthropic':
-      return `${p.name} (Claude · ${p.model})`;
+      return `${p.name} (Claude · ${p.model}${ctx})`;
     default:
-      return `${p.name} (${p.model})`;
+      return `${p.name} (${p.model}${ctx})`;
   }
 }
 
@@ -152,6 +156,24 @@ export function ChatPage({ onOpenConnections }: { onOpenConnections?: () => void
     () => projects.find((p) => p.id === currentProjectId) || null,
     [projects, currentProjectId]
   );
+
+  const currentLlm = useMemo(
+    () => llms.find((l) => l.id === currentLlmId) || null,
+    [llms, currentLlmId]
+  );
+
+  const contextMeter = useMemo(() => {
+    if (!currentLlm || currentLlm.provider_type === 'codex_cli' || currentLlm.provider_type === 'cursor_cli') {
+      return null;
+    }
+    const limit = currentLlm.context_window > 0 ? currentLlm.context_window : currentLlm.effective_context_window || 0;
+    if (!limit) return null;
+    const historyChars = (detail?.messages || []).reduce((acc, m) => acc + (m.content?.length || 0), 0);
+    // Match backend conservative UTF-8 byte-to-token estimate (~3 bytes/token) + baseline system/tools overhead.
+    const estimatedTokens = Math.round(historyChars / 2.2) + 800;
+    const pct = Math.min(100, Math.round((estimatedTokens / limit) * 100));
+    return { limit, estimatedTokens, pct, isAuto: currentLlm.context_window === 0 };
+  }, [currentLlm, detail?.messages]);
 
   // Compute effective scope: primary + related + extra projects & their MCP servers
   const scopeInfo = useMemo(() => {
@@ -401,7 +423,7 @@ export function ChatPage({ onOpenConnections }: { onOpenConnections?: () => void
                     disabled={isRunning}
                     value={currentLlmId}
                     onChange={(e) => void handleLlmChange(e.target.value)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 max-w-[260px]"
+                    className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 max-w-[280px]"
                   >
                     {llms.map((l) => (
                       <option key={l.id} value={l.id}>
@@ -410,6 +432,22 @@ export function ChatPage({ onOpenConnections }: { onOpenConnections?: () => void
                     ))}
                   </select>
                 </label>
+
+                {contextMeter && (
+                  <span
+                    title={`Окно модели: ${contextMeter.limit.toLocaleString('ru-RU')} токенов${contextMeter.isAuto ? ' (автоопределение)' : ''}. История и выводы инструментов автоматически сжимаются, чтобы не превысить лимит.`}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-mono border ${
+                      contextMeter.pct >= 75
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                        : 'bg-slate-950 border-slate-800 text-cyan-300'
+                    }`}
+                  >
+                    CTX {formatContextWindow(contextMeter.limit)}
+                    {detail && detail.messages.length > 0 && (
+                      <span className="text-slate-400">· ~{contextMeter.pct}%</span>
+                    )}
+                  </span>
+                )}
 
                 {projects.length > 1 && (
                   <button

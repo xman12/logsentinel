@@ -154,11 +154,13 @@ func Analyze(ctx context.Context, provider llm.Provider, in Input) (Verdict, err
 		ctxLogs = scrubbedCtx
 	}
 
+	ctxWindow := llm.EffectiveContextWindow(in.Profile)
+
 	var userPrompt string
 	if in.MetricSnapshot != nil {
-		userPrompt = buildMetricPrompt(in.Project.Name, *in.MetricSnapshot, ctxLogs)
+		userPrompt = buildMetricPrompt(in.Project.Name, *in.MetricSnapshot, ctxLogs, ctxWindow)
 	} else {
-		userPrompt = buildLogPrompt(in.Project.Name, rawLog, ctxLogs, in.Labels)
+		userPrompt = buildLogPrompt(in.Project.Name, rawLog, ctxLogs, in.Labels, ctxWindow)
 	}
 
 	var (
@@ -167,15 +169,15 @@ func Analyze(ctx context.Context, provider llm.Provider, in Input) (Verdict, err
 	)
 
 	if in.Profile.UseTools && in.RepoHandle != nil {
-		verdict, err = runAgenticLoop(ctx, provider, in.Profile, in.RepoHandle, userPrompt)
+		verdict, err = runAgenticLoop(ctx, provider, in.Profile, in.RepoHandle, userPrompt, ctxWindow)
 		if err != nil {
 			// If a local model fails tool-calling syntax, gracefully fall back to context-first mode
 			if in.Profile.IsLocal {
-				verdict, err = runContextFirst(ctx, provider, in.Profile, in.RepoHandle, rawLog, userPrompt)
+				verdict, err = runContextFirst(ctx, provider, in.Profile, in.RepoHandle, rawLog, userPrompt, ctxWindow)
 			}
 		}
 	} else {
-		verdict, err = runContextFirst(ctx, provider, in.Profile, in.RepoHandle, rawLog, userPrompt)
+		verdict, err = runContextFirst(ctx, provider, in.Profile, in.RepoHandle, rawLog, userPrompt, ctxWindow)
 	}
 	if err != nil {
 		return Verdict{}, err
@@ -197,12 +199,13 @@ func Analyze(ctx context.Context, provider llm.Provider, in Input) (Verdict, err
 	return verdict, nil
 }
 
-func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LLMProfile, rh *repo.Handle, userPrompt string) (Verdict, error) {
+func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LLMProfile, rh *repo.Handle, userPrompt string, ctxWindow int) (Verdict, error) {
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: userPrompt},
 	}
 	tools := repoTools()
+	toolCap := llm.ToolOutputCharLimit(ctxWindow)
 	steps := make([]model.AgentStep, 0)
 	var lastModel string
 
@@ -217,12 +220,22 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 			})
 		}
 
-		resp, err := provider.Chat(ctx, llm.ChatRequest{
+		req, fitStats := llm.FitRequest(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       useToolsNow,
 			Temperature: profile.Temperature,
 			MaxTokens:   profile.MaxTokens,
-		})
+		}, ctxWindow)
+		if fitStats.Compacted {
+			messages = req.Messages
+			steps = append(steps, model.AgentStep{
+				Tool: "context_compact",
+				OutputPreview: fmt.Sprintf("Сжат контекст под окно %d токенов (~%d → ~%d ток., сжато выводов: %d, удалено шагов: %d)",
+					fitStats.ContextWindow, fitStats.InitialInputTokens, fitStats.EstimatedInputTokens, fitStats.ShrunkTools, fitStats.DroppedTurns),
+			})
+		}
+
+		resp, err := provider.Chat(ctx, req)
 		if err != nil {
 			return Verdict{}, err
 		}
@@ -236,11 +249,12 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 					llm.Message{Role: llm.RoleAssistant, Content: resp.Content},
 					llm.Message{Role: llm.RoleUser, Content: "Your response was not valid JSON. Output ONLY the JSON object matching the required schema."},
 				)
-				retryResp, retryErr := provider.Chat(ctx, llm.ChatRequest{
+				retryReq, _ := llm.FitRequest(llm.ChatRequest{
 					Messages:    messages,
 					Temperature: 0,
 					MaxTokens:   profile.MaxTokens,
-				})
+				}, ctxWindow)
+				retryResp, retryErr := provider.Chat(ctx, retryReq)
 				if retryErr != nil {
 					return Verdict{}, fmt.Errorf("parse verdict: %w", err)
 				}
@@ -271,7 +285,7 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 				Role:       llm.RoleTool,
 				ToolCallID: tc.ID,
 				ToolName:   tc.Name,
-				Content:    truncate(toolOut, 6000),
+				Content:    truncate(toolOut, toolCap),
 			})
 		}
 	}
@@ -281,7 +295,8 @@ func runAgenticLoop(ctx context.Context, provider llm.Provider, profile model.LL
 
 // runContextFirst gathers relevant code snippets automatically before making a single LLM call.
 // Ideal for local models without reliable function calling.
-func runContextFirst(ctx context.Context, provider llm.Provider, profile model.LLMProfile, rh *repo.Handle, rawLog, userPrompt string) (Verdict, error) {
+func runContextFirst(ctx context.Context, provider llm.Provider, profile model.LLMProfile, rh *repo.Handle, rawLog, userPrompt string, ctxWindow int) (Verdict, error) {
+	_, _, _, snippetCap, grepCap := llm.IncidentPromptBudgets(ctxWindow)
 	steps := make([]model.AgentStep, 0)
 	var codeContext strings.Builder
 
@@ -301,7 +316,7 @@ func runContextFirst(ctx context.Context, provider llm.Provider, profile model.L
 					Input:         fmt.Sprintf("%s:%d", ref.path, ref.line),
 					OutputPreview: truncate(content, 240),
 				})
-				codeContext.WriteString("\n" + truncate(content, 3500) + "\n")
+				codeContext.WriteString("\n" + truncate(content, snippetCap) + "\n")
 			}
 		}
 
@@ -318,7 +333,7 @@ func runContextFirst(ctx context.Context, provider llm.Provider, profile model.L
 					Input:         ph,
 					OutputPreview: truncate(matches, 240),
 				})
-				codeContext.WriteString(fmt.Sprintf("\n--- git grep %q ---\n%s\n", ph, truncate(matches, 2500)))
+				codeContext.WriteString(fmt.Sprintf("\n--- git grep %q ---\n%s\n", ph, truncate(matches, grepCap)))
 			}
 		}
 
@@ -329,7 +344,7 @@ func runContextFirst(ctx context.Context, provider llm.Provider, profile model.L
 				Input:         "recent 6 commits",
 				OutputPreview: truncate(gl, 240),
 			})
-			codeContext.WriteString("\n--- Recent git commits ---\n" + gl + "\n")
+			codeContext.WriteString("\n--- Recent git commits ---\n" + truncate(gl, grepCap) + "\n")
 		}
 	}
 
@@ -338,14 +353,23 @@ func runContextFirst(ctx context.Context, provider llm.Provider, profile model.L
 		fullPrompt += "\n\n### Automatically gathered repository context:\n" + codeContext.String()
 	}
 
-	resp, err := provider.Chat(ctx, llm.ChatRequest{
+	req, fitStats := llm.FitRequest(llm.ChatRequest{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: systemPrompt},
 			{Role: llm.RoleUser, Content: fullPrompt},
 		},
 		Temperature: profile.Temperature,
 		MaxTokens:   profile.MaxTokens,
-	})
+	}, ctxWindow)
+	if fitStats.Compacted {
+		steps = append(steps, model.AgentStep{
+			Tool: "context_compact",
+			OutputPreview: fmt.Sprintf("Промпт сокращён под окно %d токенов (~%d → ~%d ток.)",
+				fitStats.ContextWindow, fitStats.InitialInputTokens, fitStats.EstimatedInputTokens),
+		})
+	}
+
+	resp, err := provider.Chat(ctx, req)
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -411,7 +435,8 @@ func executeRepoTool(ctx context.Context, rh *repo.Handle, tc llm.ToolCall) stri
 	return out
 }
 
-func buildLogPrompt(projectName, rawLog string, ctxLogs []model.LogEntry, labels map[string]string) string {
+func buildLogPrompt(projectName, rawLog string, ctxLogs []model.LogEntry, labels map[string]string, ctxWindow int) string {
+	rawLogCap, ctxLineCap, ctxTotalCap, _, _ := llm.IncidentPromptBudgets(ctxWindow)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Project: %s\n", projectName)
 	if len(labels) > 0 {
@@ -421,13 +446,24 @@ func buildLogPrompt(projectName, rawLog string, ctxLogs []model.LogEntry, labels
 		}
 	}
 	b.WriteString("\n### Error log entry:\n```\n")
-	b.WriteString(truncate(rawLog, 4000))
+	b.WriteString(truncate(rawLog, rawLogCap))
 	b.WriteString("\n```\n")
 
 	if len(ctxLogs) > 0 {
 		b.WriteString("\n### Surrounding context logs:\n```\n")
+		used := 0
+		omitted := 0
 		for _, e := range ctxLogs {
-			fmt.Fprintf(&b, "[%s] %s\n", e.Timestamp.Format("15:04:05.000"), truncate(e.Line, 400))
+			line := fmt.Sprintf("[%s] %s\n", e.Timestamp.Format("15:04:05.000"), truncate(e.Line, ctxLineCap))
+			if used+len(line) > ctxTotalCap {
+				omitted++
+				continue
+			}
+			b.WriteString(line)
+			used += len(line)
+		}
+		if omitted > 0 {
+			fmt.Fprintf(&b, "... (%d context log lines omitted to fit model context window)\n", omitted)
 		}
 		b.WriteString("```\n")
 	}
@@ -435,7 +471,8 @@ func buildLogPrompt(projectName, rawLog string, ctxLogs []model.LogEntry, labels
 	return b.String()
 }
 
-func buildMetricPrompt(projectName string, snap model.MetricSnapshot, ctxLogs []model.LogEntry) string {
+func buildMetricPrompt(projectName string, snap model.MetricSnapshot, ctxLogs []model.LogEntry, ctxWindow int) string {
+	_, ctxLineCap, ctxTotalCap, _, _ := llm.IncidentPromptBudgets(ctxWindow)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Project: %s\n", projectName)
 	b.WriteString("Alert source: Grafana Metric Anomaly (Prometheus / PromQL)\n\n")
@@ -461,8 +498,19 @@ func buildMetricPrompt(projectName string, snap model.MetricSnapshot, ctxLogs []
 
 	if len(ctxLogs) > 0 {
 		b.WriteString("\n### Correlated error/warning logs from Loki around anomaly time:\n```\n")
+		used := 0
+		omitted := 0
 		for _, e := range ctxLogs {
-			fmt.Fprintf(&b, "[%s] %s\n", e.Timestamp.Format("15:04:05.000"), truncate(e.Line, 400))
+			line := fmt.Sprintf("[%s] %s\n", e.Timestamp.Format("15:04:05.000"), truncate(e.Line, ctxLineCap))
+			if used+len(line) > ctxTotalCap {
+				omitted++
+				continue
+			}
+			b.WriteString(line)
+			used += len(line)
+		}
+		if omitted > 0 {
+			fmt.Fprintf(&b, "... (%d correlated log lines omitted to fit model context window)\n", omitted)
 		}
 		b.WriteString("```\n")
 	} else {

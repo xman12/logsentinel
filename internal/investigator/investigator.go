@@ -118,6 +118,8 @@ func runWithAPIProvider(ctx context.Context, in RunInput, tk *Toolkit, publish f
 	var totalUsage llm.Usage
 	calls := 0
 	modelUsed := in.Profile.Model
+	ctxWindow := llm.EffectiveContextWindow(in.Profile)
+	toolCap := llm.ToolOutputCharLimit(ctxWindow)
 
 	for step := 0; step < maxInvestigationSteps; step++ {
 		publish(tk.Steps(), fmt.Sprintf("Модель анализирует данные (шаг %d)", step+1))
@@ -132,12 +134,18 @@ func runWithAPIProvider(ctx context.Context, in RunInput, tk *Toolkit, publish f
 			})
 		}
 
-		resp, err := provider.Chat(ctx, llm.ChatRequest{
+		req, fitStats := llm.FitRequest(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       reqTools,
 			Temperature: temp,
 			MaxTokens:   maxTokens,
-		})
+		}, ctxWindow)
+		if fitStats.Compacted {
+			messages = req.Messages
+			publish(tk.Steps(), fmt.Sprintf("Контекст сжат под окно модели (%d токенов)", fitStats.ContextWindow))
+		}
+
+		resp, err := provider.Chat(ctx, req)
 		if err != nil {
 			return RunOutput{Steps: tk.Steps(), ModelUsed: modelUsed, Usage: totalUsage, Calls: calls}, err
 		}
@@ -171,6 +179,9 @@ func runWithAPIProvider(ctx context.Context, in RunInput, tk *Toolkit, publish f
 			result, execErr := tk.Execute(ctx, tc.Name, tc.Arguments)
 			if execErr != nil {
 				result = "Tool error: " + execErr.Error()
+			}
+			if len(result) > toolCap {
+				result = clipRunes(result, toolCap) + fmt.Sprintf("\n... [обрезано до %d симв. под контекстное окно модели]", toolCap)
 			}
 			messages = append(messages, llm.Message{
 				Role:       llm.RoleTool,

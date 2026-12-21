@@ -28,6 +28,8 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 	if handle == nil {
 		return Outcome{}, fmt.Errorf("репозиторий недоступен")
 	}
+	ctxWindow := llm.EffectiveContextWindow(profile)
+	toolCap := llm.ToolOutputCharLimit(ctxWindow)
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: userPrompt(profile, inc, repoNote)},
@@ -50,12 +52,22 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				Content: "Few steps remain. Stop searching. Apply the code change with replace_in_file, then call finish. If the fix is unsafe, call finish and explain why.",
 			})
 		}
-		resp, err := provider.Chat(ctx, llm.ChatRequest{
+		req, fitStats := llm.FitRequest(llm.ChatRequest{
 			Messages:    messages,
 			Tools:       tools(),
 			Temperature: profile.Temperature,
 			MaxTokens:   budget,
-		})
+		}, ctxWindow)
+		if fitStats.Compacted {
+			messages = req.Messages
+			steps = append(steps, model.AgentStep{
+				Tool: "контекст",
+				OutputPreview: fmt.Sprintf("Сжатие истории под окно %d токенов (~%d → ~%d ток., сжато выводов: %d, удалено шагов: %d)",
+					fitStats.ContextWindow, fitStats.InitialInputTokens, fitStats.EstimatedInputTokens, fitStats.ShrunkTools, fitStats.DroppedTurns),
+			})
+			report()
+		}
+		resp, err := provider.Chat(ctx, req)
 		if err != nil {
 			return out, err
 		}
@@ -67,11 +79,12 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				emptyReplies++
 				if emptyReplies == 1 {
 					note := "Модель вернула пустой ответ. Повторяю запрос."
-					if outputCut(resp, budget) && budget > 0 && budget < 16384 {
+					maxBudgetCap := min(16384, max(2048, ctxWindow/2))
+					if outputCut(resp, budget) && budget > 0 && budget < maxBudgetCap {
 						note = fmt.Sprintf("Ответ обрезан лимитом токенов (%d). Повторяю с большим лимитом.", budget)
 						budget *= 2
-						if budget > 16384 {
-							budget = 16384
+						if budget > maxBudgetCap {
+							budget = maxBudgetCap
 						}
 					}
 					steps = append(steps, model.AgentStep{Tool: "лимит", OutputPreview: note})
@@ -132,7 +145,7 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 				Role:       llm.RoleTool,
 				ToolCallID: tc.ID,
 				ToolName:   tc.Name,
-				Content:    truncate(result, 6000),
+				Content:    truncate(result, toolCap),
 			})
 		}
 		if finished {
@@ -143,12 +156,21 @@ func Run(ctx context.Context, provider llm.Provider, profile model.LLMProfile, h
 		Role:    llm.RoleUser,
 		Content: "Step limit reached. Do not search or read more files. Apply the remaining edit with replace_in_file or write_file, then call finish. If you cannot change the code safely, call finish and explain why in Russian.",
 	})
-	resp, err := provider.Chat(ctx, llm.ChatRequest{
+	finalReq, finalFit := llm.FitRequest(llm.ChatRequest{
 		Messages:    messages,
 		Tools:       editTools(),
 		Temperature: profile.Temperature,
 		MaxTokens:   budget,
-	})
+	}, ctxWindow)
+	if finalFit.Compacted {
+		steps = append(steps, model.AgentStep{
+			Tool: "контекст",
+			OutputPreview: fmt.Sprintf("Сжатие истории перед финальной правкой (~%d → ~%d ток.)",
+				finalFit.InitialInputTokens, finalFit.EstimatedInputTokens),
+		})
+		report()
+	}
+	resp, err := provider.Chat(ctx, finalReq)
 	if err != nil {
 		return out, err
 	}

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import type { GrafanaConnection, LLMProfile, LogEntry, LokiDatasource, MCPServer, Project, ScanRun } from '../types';
-import { formatTime } from './badges';
+import { formatContextWindow, formatTime } from './badges';
 
 export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }) {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -499,7 +499,11 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                 <option value="">Выберите LLM</option>
                 {llms.map((l) => (
                   <option key={l.id} value={l.id}>
-                    {l.name} ({l.model})
+                    {l.name} ({l.model}
+                    {l.provider_type !== 'codex_cli' && l.provider_type !== 'cursor_cli'
+                      ? ` · CTX ${formatContextWindow(l.context_window > 0 ? l.context_window : l.effective_context_window)}`
+                      : ''}
+                    )
                   </option>
                 ))}
               </select>
@@ -516,7 +520,11 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
               <option value="">Та же, что для разбора</option>
               {llms.map((l) => (
                 <option key={l.id} value={l.id}>
-                  {l.name} ({l.model})
+                  {l.name} ({l.model}
+                  {l.provider_type !== 'codex_cli' && l.provider_type !== 'cursor_cli'
+                    ? ` · CTX ${formatContextWindow(l.context_window > 0 ? l.context_window : l.effective_context_window)}`
+                    : ''}
+                  )
                 </option>
               ))}
             </select>
@@ -859,7 +867,11 @@ export function ProjectsPage({ onManageModels }: { onManageModels?: () => void }
                         <option value="">Та же, что для разбора</option>
                         {llms.map((l) => (
                           <option key={l.id} value={l.id}>
-                            {l.name} ({l.model})
+                            {l.name} ({l.model}
+                            {l.provider_type !== 'codex_cli' && l.provider_type !== 'cursor_cli'
+                              ? ` · CTX ${formatContextWindow(l.context_window > 0 ? l.context_window : l.effective_context_window)}`
+                              : ''}
+                            )
                           </option>
                         ))}
                       </select>

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { MCPSection } from './MCPSection';
+import { formatContextWindow } from './badges';
 import type {
   GrafanaAuthType,
   GrafanaConnection,
@@ -57,6 +58,8 @@ export function ConnectionsPage({
   const [lApiKey, setLApiKey] = useState('');
   const [lUseTools, setLUseTools] = useState(true);
   const [lScrubPii, setLScrubPii] = useState(false);
+  const [lContextWindow, setLContextWindow] = useState(0);
+  const [lMaxTokens, setLMaxTokens] = useState(2048);
   const [lTest, setLTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const [lBusy, setLBusy] = useState(false);
   const [editingLLM, setEditingLLM] = useState<LLMProfile | null>(null);
@@ -193,6 +196,8 @@ export function ConnectionsPage({
 
   const applyPreset = (preset: 'ollama' | 'vllm' | 'openai' | 'codex' | 'codex-cli' | 'cursor' | 'gemini' | 'deepseek' | 'grok' | 'openrouter' | 'anthropic') => {
     setLTest(null);
+    setLContextWindow(0);
+    setLMaxTokens(2048);
     if (preset === 'ollama') {
       setLName('Local Ollama');
       setLProvider('openai_compat');
@@ -202,6 +207,7 @@ export function ConnectionsPage({
       setLApiKey('');
       setLUseTools(true);
       setLScrubPii(false);
+      setLContextWindow(16384);
     } else if (preset === 'vllm') {
       setLName('Local vLLM / LM Studio');
       setLProvider('openai_compat');
@@ -211,6 +217,7 @@ export function ConnectionsPage({
       setLApiKey('');
       setLUseTools(false);
       setLScrubPii(false);
+      setLContextWindow(16384);
     } else if (preset === 'openai') {
       setLName('OpenAI GPT-4o');
       setLProvider('openai_compat');
@@ -219,6 +226,7 @@ export function ConnectionsPage({
       setLModel('gpt-4o-mini');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     } else if (preset === 'codex') {
       setLName('OpenAI Codex');
       setLProvider('openai_compat');
@@ -227,6 +235,7 @@ export function ConnectionsPage({
       setLModel('gpt-5.3-codex');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(8192);
     } else if (preset === 'codex-cli') {
       setLName('Codex');
       setLProvider('codex_cli');
@@ -253,6 +262,7 @@ export function ConnectionsPage({
       setLModel('gemini-2.5-flash');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     } else if (preset === 'deepseek') {
       setLName('DeepSeek');
       setLProvider('openai_compat');
@@ -261,6 +271,7 @@ export function ConnectionsPage({
       setLModel('deepseek-chat');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     } else if (preset === 'grok') {
       setLName('xAI Grok');
       setLProvider('openai_compat');
@@ -269,6 +280,7 @@ export function ConnectionsPage({
       setLModel('grok-3');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     } else if (preset === 'openrouter') {
       setLName('OpenRouter');
       setLProvider('openai_compat');
@@ -277,6 +289,7 @@ export function ConnectionsPage({
       setLModel('anthropic/claude-3.5-sonnet');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     } else if (preset === 'anthropic') {
       setLName('Anthropic Claude');
       setLProvider('anthropic');
@@ -285,6 +298,7 @@ export function ConnectionsPage({
       setLModel('claude-3-5-sonnet-latest');
       setLUseTools(true);
       setLScrubPii(true);
+      setLMaxTokens(4096);
     }
   };
 
@@ -352,6 +366,8 @@ export function ConnectionsPage({
     setLApiKey('');
     setLUseTools(true);
     setLScrubPii(false);
+    setLContextWindow(0);
+    setLMaxTokens(2048);
     setLTest(null);
     setFixDraft(false);
     setFixAssign('');
@@ -367,6 +383,8 @@ export function ConnectionsPage({
     setLApiKey('');
     setLUseTools(profile.use_tools);
     setLScrubPii(profile.scrub_pii);
+    setLContextWindow(profile.context_window || 0);
+    setLMaxTokens(profile.max_tokens || 2048);
     setLTest(null);
     llmFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -468,7 +486,8 @@ export function ConnectionsPage({
         use_tools: lUseTools,
         scrub_pii: lScrubPii,
         temperature: editingLLM?.temperature ?? 0.1,
-        max_tokens: editingLLM?.max_tokens || 2048,
+        max_tokens: cliProvider ? 2048 : Math.max(256, lMaxTokens || 2048),
+        context_window: cliProvider ? 0 : Math.max(0, lContextWindow || 0),
         timeout_sec: editingLLM?.timeout_sec || 120,
       };
       if (editingLLM) {
@@ -923,28 +942,92 @@ export function ConnectionsPage({
           )}
 
           {!cliProvider && (
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">
-              API Key {lLocal && '(необязательно для локальных серверов)'}
-            </label>
-            <input
-              type="password"
-              value={lApiKey}
-              onChange={(e) => setLApiKey(e.target.value)}
-              placeholder={
-                editingLLM?.has_api_key
-                  ? 'Оставьте пустым, чтобы не менять ключ'
-                  : lLocal
-                    ? 'Оставьте пустым для Ollama'
-                    : 'sk-...'
-              }
-              className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
-            />
-            {editingLLM?.has_api_key && !lApiKey && (
-              <p className="text-[11px] text-slate-500 mt-1">
-                Пустое поле не меняет сохранённый ключ. Проверка без нового ключа идёт по уже сохранённому профилю.
-              </p>
-            )}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                API Key {lLocal && '(необязательно для локальных серверов)'}
+              </label>
+              <input
+                type="password"
+                value={lApiKey}
+                onChange={(e) => setLApiKey(e.target.value)}
+                placeholder={
+                  editingLLM?.has_api_key
+                    ? 'Оставьте пустым, чтобы не менять ключ'
+                    : lLocal
+                      ? 'Оставьте пустым для Ollama'
+                      : 'sk-...'
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+              />
+              {editingLLM?.has_api_key && !lApiKey && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Пустое поле не меняет сохранённый ключ. Проверка без нового ключа идёт по уже сохранённому профилю.
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Контекстное окно (токены, 0 = авто)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1024}
+                  value={lContextWindow}
+                  onChange={(e) => setLContextWindow(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0 (авто по модели)"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {(
+                    [
+                      [0, 'Авто'],
+                      [8192, '8K'],
+                      [16384, '16K'],
+                      [32768, '32K'],
+                      [65536, '64K'],
+                      [131072, '128K'],
+                      [200000, '200K'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setLContextWindow(val)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] border transition ${
+                        lContextWindow === val
+                          ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  При приближении к лимиту старые выводы инструментов и шаги сжимаются автоматически. Для локальных моделей укажите фактический num_ctx / max_model_len.
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Макс. токенов ответа (max_tokens)
+                </label>
+                <input
+                  type="number"
+                  min={256}
+                  step={256}
+                  value={lMaxTokens}
+                  onChange={(e) => setLMaxTokens(Math.max(256, Number(e.target.value) || 2048))}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Для разбора логов обычно 2048–4096; для reasoning-моделей при исправлении в ветке лучше 8192+. Если окно меньше, лимит автоматически ужмётся.
+                </p>
+              </div>
+            </div>
           </div>
           )}
 
@@ -1052,7 +1135,7 @@ export function ConnectionsPage({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-sm text-slate-100">{p.name}</span>
                       <span
                         className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
@@ -1071,6 +1154,24 @@ export function ConnectionsPage({
                       {p.scrub_pii && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/30">
                           PII SCRUB
+                        </span>
+                      )}
+                      {p.provider_type !== 'codex_cli' && p.provider_type !== 'cursor_cli' && (
+                        <span
+                          title={
+                            p.context_window > 0
+                              ? `Задано вручную: ${p.context_window.toLocaleString('ru-RU')} токенов`
+                              : `Автоопределение: ${(p.effective_context_window || 0).toLocaleString('ru-RU')} токенов`
+                          }
+                          className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                        >
+                          CTX {formatContextWindow(p.context_window > 0 ? p.context_window : p.effective_context_window)}
+                          {p.context_window === 0 ? ' авто' : ''}
+                        </span>
+                      )}
+                      {p.provider_type !== 'codex_cli' && p.provider_type !== 'cursor_cli' && p.max_tokens > 0 && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">
+                          OUT {formatContextWindow(p.max_tokens)}
                         </span>
                       )}
                     </div>

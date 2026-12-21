@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS llm_profiles (
 	scrub_pii INTEGER NOT NULL DEFAULT 1,
 	temperature REAL NOT NULL DEFAULT 0.1,
 	max_tokens INTEGER NOT NULL DEFAULT 2048,
+	context_window INTEGER NOT NULL DEFAULT 0,
 	timeout_sec INTEGER NOT NULL DEFAULT 120,
 	created_at DATETIME NOT NULL,
 	updated_at DATETIME NOT NULL
@@ -194,6 +195,7 @@ CREATE INDEX IF NOT EXISTS idx_scan_runs_project_started ON scan_runs(project_id
 		`ALTER TABLE projects ADD COLUMN fix_llm_profile_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN related_project_ids TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE projects ADD COLUMN mcp_server_ids TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE llm_profiles ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := s.db.Exec(stmt); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return err
@@ -497,6 +499,9 @@ func (s *Store) CreateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 	if p.MaxTokens <= 0 {
 		p.MaxTokens = 2048
 	}
+	if p.ContextWindow < 0 {
+		p.ContextWindow = 0
+	}
 	if p.TimeoutSec <= 0 {
 		p.TimeoutSec = 120
 	}
@@ -510,10 +515,10 @@ func (s *Store) CreateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO llm_profiles (
 			id, name, provider_type, is_local, base_url, model, api_key_enc,
-			use_tools, scrub_pii, temperature, max_tokens, timeout_sec, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			use_tools, scrub_pii, temperature, max_tokens, context_window, timeout_sec, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.Name, string(p.ProviderType), boolToInt(p.IsLocal), p.BaseURL, p.Model, enc,
-		boolToInt(p.UseTools), boolToInt(p.ScrubPII), p.Temperature, p.MaxTokens, p.TimeoutSec, p.CreatedAt, p.UpdatedAt,
+		boolToInt(p.UseTools), boolToInt(p.ScrubPII), p.Temperature, p.MaxTokens, p.ContextWindow, p.TimeoutSec, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
 		return model.LLMProfile{}, err
@@ -536,6 +541,9 @@ func (s *Store) UpdateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 	if p.MaxTokens <= 0 {
 		p.MaxTokens = 2048
 	}
+	if p.ContextWindow < 0 {
+		p.ContextWindow = 0
+	}
 	if p.TimeoutSec <= 0 {
 		p.TimeoutSec = 120
 	}
@@ -549,10 +557,10 @@ func (s *Store) UpdateLLMProfile(ctx context.Context, p model.LLMProfile) (model
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE llm_profiles SET
 			name=?, provider_type=?, is_local=?, base_url=?, model=?, api_key_enc=?,
-			use_tools=?, scrub_pii=?, temperature=?, max_tokens=?, timeout_sec=?, updated_at=?
+			use_tools=?, scrub_pii=?, temperature=?, max_tokens=?, context_window=?, timeout_sec=?, updated_at=?
 		WHERE id=?`,
 		p.Name, string(p.ProviderType), boolToInt(p.IsLocal), p.BaseURL, p.Model, enc,
-		boolToInt(p.UseTools), boolToInt(p.ScrubPII), p.Temperature, p.MaxTokens, p.TimeoutSec, p.UpdatedAt, p.ID,
+		boolToInt(p.UseTools), boolToInt(p.ScrubPII), p.Temperature, p.MaxTokens, p.ContextWindow, p.TimeoutSec, p.UpdatedAt, p.ID,
 	)
 	if err != nil {
 		return model.LLMProfile{}, err
@@ -576,7 +584,7 @@ func (s *Store) DeleteLLMProfile(ctx context.Context, id string) error {
 func (s *Store) ListLLMProfiles(ctx context.Context) ([]model.LLMProfile, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, name, provider_type, is_local, base_url, model, api_key_enc,
-		       use_tools, scrub_pii, temperature, max_tokens, timeout_sec, created_at, updated_at
+		       use_tools, scrub_pii, temperature, max_tokens, context_window, timeout_sec, created_at, updated_at
 		FROM llm_profiles ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -597,7 +605,7 @@ func (s *Store) ListLLMProfiles(ctx context.Context) ([]model.LLMProfile, error)
 func (s *Store) GetLLMProfile(ctx context.Context, id string, includeSecret bool) (model.LLMProfile, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT id, name, provider_type, is_local, base_url, model, api_key_enc,
-		       use_tools, scrub_pii, temperature, max_tokens, timeout_sec, created_at, updated_at
+		       use_tools, scrub_pii, temperature, max_tokens, context_window, timeout_sec, created_at, updated_at
 		FROM llm_profiles WHERE id=?`, id)
 	p, err := scanLLMProfile(row, s.box, includeSecret)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -616,7 +624,7 @@ func scanLLMProfile(row scanner, box *crypto.Box, includeSecret bool) (model.LLM
 	var isLocal, useTools, scrubPII int
 	err := row.Scan(
 		&p.ID, &p.Name, &providerType, &isLocal, &p.BaseURL, &p.Model, &enc,
-		&useTools, &scrubPII, &p.Temperature, &p.MaxTokens, &p.TimeoutSec, &p.CreatedAt, &p.UpdatedAt,
+		&useTools, &scrubPII, &p.Temperature, &p.MaxTokens, &p.ContextWindow, &p.TimeoutSec, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return model.LLMProfile{}, err

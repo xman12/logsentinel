@@ -146,21 +146,23 @@ func (t LLMProviderType) IsCLI() bool {
 }
 
 type LLMProfile struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	ProviderType LLMProviderType `json:"provider_type"`
-	IsLocal      bool            `json:"is_local"`
-	BaseURL      string          `json:"base_url"`
-	Model        string          `json:"model"`
-	APIKey       string          `json:"api_key,omitempty"`
-	HasAPIKey    bool            `json:"has_api_key"`
-	UseTools     bool            `json:"use_tools"`
-	ScrubPII     bool            `json:"scrub_pii"`
-	Temperature  float64         `json:"temperature"`
-	MaxTokens    int             `json:"max_tokens"`
-	TimeoutSec   int             `json:"timeout_sec"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at"`
+	ID                     string          `json:"id"`
+	Name                   string          `json:"name"`
+	ProviderType           LLMProviderType `json:"provider_type"`
+	IsLocal                bool            `json:"is_local"`
+	BaseURL                string          `json:"base_url"`
+	Model                  string          `json:"model"`
+	APIKey                 string          `json:"api_key,omitempty"`
+	HasAPIKey              bool            `json:"has_api_key"`
+	UseTools               bool            `json:"use_tools"`
+	ScrubPII               bool            `json:"scrub_pii"`
+	Temperature            float64         `json:"temperature"`
+	MaxTokens              int             `json:"max_tokens"`
+	ContextWindow          int             `json:"context_window"`
+	EffectiveContextWindow int             `json:"effective_context_window,omitempty"`
+	TimeoutSec             int             `json:"timeout_sec"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
 }
 
 type Project struct {

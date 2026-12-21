@@ -369,3 +369,55 @@ func TestLLMUsageStatsHandlesTimestamps(t *testing.T) {
 		}
 	}
 }
+
+func TestLLMProfileContextWindowPersistence(t *testing.T) {
+	dir := t.TempDir()
+	box, err := crypto.NewBox("test-secret", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filepath.Join(dir, "ctx.db"), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+	created, err := store.CreateLLMProfile(ctx, model.LLMProfile{
+		Name:          "Local Qwen 32K",
+		ProviderType:  model.LLMProviderOpenAICompat,
+		IsLocal:       true,
+		BaseURL:       "http://localhost:11434/v1",
+		Model:         "qwen2.5-coder:14b",
+		MaxTokens:     4096,
+		ContextWindow: 32768,
+	})
+	if err != nil {
+		t.Fatalf("CreateLLMProfile: %v", err)
+	}
+	if created.ContextWindow != 32768 {
+		t.Fatalf("created ContextWindow=%d want 32768", created.ContextWindow)
+	}
+
+	got, err := store.GetLLMProfile(ctx, created.ID, false)
+	if err != nil {
+		t.Fatalf("GetLLMProfile: %v", err)
+	}
+	if got.ContextWindow != 32768 || got.MaxTokens != 4096 {
+		t.Fatalf("loaded profile mismatch: %+v", got)
+	}
+
+	got.ContextWindow = 65536
+	updated, err := store.UpdateLLMProfile(ctx, got)
+	if err != nil {
+		t.Fatalf("UpdateLLMProfile: %v", err)
+	}
+	if updated.ContextWindow != 65536 {
+		t.Fatalf("updated ContextWindow=%d want 65536", updated.ContextWindow)
+	}
+
+	list, err := store.ListLLMProfiles(ctx)
+	if err != nil || len(list) != 1 || list[0].ContextWindow != 65536 {
+		t.Fatalf("list mismatch: %+v err=%v", list, err)
+	}
+}

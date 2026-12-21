@@ -128,6 +128,8 @@ export interface LLMProfile {
   scrub_pii: boolean;
   temperature: number;
   max_tokens: number;
+  context_window: number;
+  effective_context_window?: number;
   timeout_sec: number;
   created_at: string;
   updated_at: string;

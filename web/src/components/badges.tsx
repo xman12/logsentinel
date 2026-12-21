@@ -73,3 +73,18 @@ export function formatTime(iso?: string): string {
     second: '2-digit',
   });
 }
+
+export function formatContextWindow(tokens?: number): string {
+  if (!tokens || tokens <= 0) return 'авто';
+  if (tokens >= 1000000) {
+    const m = tokens / 1000000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (tokens % 1024 === 0) {
+    return `${tokens / 1024}K`;
+  }
+  if (tokens >= 1000) {
+    return `${Math.round(tokens / 1000)}K`;
+  }
+  return String(tokens);
+}

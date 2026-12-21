@@ -9,11 +9,21 @@ import (
 	"logsentinel/internal/model"
 )
 
+func enrichLLMProfile(p model.LLMProfile) model.LLMProfile {
+	if !p.ProviderType.IsCLI() {
+		p.EffectiveContextWindow = llm.EffectiveContextWindow(p)
+	}
+	return p
+}
+
 func (s *Server) handleListLLMProfiles(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListLLMProfiles(r.Context())
 	if err != nil {
 		mapStoreError(w, err)
 		return
+	}
+	for i := range list {
+		list[i] = enrichLLMProfile(list[i])
 	}
 	writeJSON(w, http.StatusOK, list)
 }
@@ -34,7 +44,7 @@ func (s *Server) handleCreateLLMProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	created.APIKey = ""
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, enrichLLMProfile(created))
 }
 
 func (s *Server) handleUpdateLLMProfile(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +64,7 @@ func (s *Server) handleUpdateLLMProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	updated.APIKey = ""
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, enrichLLMProfile(updated))
 }
 
 func (s *Server) handleDeleteLLMProfile(w http.ResponseWriter, r *http.Request) {
@@ -76,11 +86,21 @@ func validateLLMProfile(req *model.LLMProfile) error {
 		req.APIKey = ""
 		req.BaseURL = ""
 		req.IsLocal = false
+		req.ContextWindow = 0
 		req.Model = strings.TrimSpace(req.Model)
 		return nil
 	}
 	if strings.TrimSpace(req.Model) == "" {
 		return fmt.Errorf("name and model are required")
+	}
+	if req.ContextWindow < 0 {
+		req.ContextWindow = 0
+	}
+	if req.ContextWindow > 0 && req.ContextWindow < 2048 {
+		return fmt.Errorf("context_window must be 0 (auto) or at least 2048")
+	}
+	if req.MaxTokens < 0 {
+		req.MaxTokens = 0
 	}
 	return nil
 }

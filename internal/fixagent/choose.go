@@ -71,14 +71,15 @@ func ChooseProject(ctx context.Context, provider llm.Provider, profile model.LLM
 	if len(candidates) == 1 {
 		return Choice{ProjectID: candidates[0].ID, Reason: "других связанных репозиториев нет"}, nil
 	}
-	resp, err := provider.Chat(ctx, llm.ChatRequest{
+	req, _ := llm.FitRequest(llm.ChatRequest{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: chooseSystemPrompt},
 			{Role: llm.RoleUser, Content: chooseUserPrompt(profile, inc, candidates)},
 		},
 		Temperature: 0,
 		MaxTokens:   400,
-	})
+	}, llm.EffectiveContextWindow(profile))
+	resp, err := provider.Chat(ctx, req)
 	if err != nil {
 		return Choice{}, err
 	}

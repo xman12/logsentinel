@@ -7,15 +7,16 @@ import (
 )
 
 func NewProviderFromProfile(p model.LLMProfile) (Provider, error) {
+	var inner Provider
 	switch p.ProviderType {
 	case model.LLMProviderOpenAICompat, "":
 		baseURL := p.BaseURL
 		if baseURL == "" && p.IsLocal {
 			baseURL = "http://localhost:11434/v1"
 		}
-		return NewOpenAICompatProvider(baseURL, p.APIKey, p.Model, p.TimeoutSec), nil
+		inner = NewOpenAICompatProvider(baseURL, p.APIKey, p.Model, p.TimeoutSec)
 	case model.LLMProviderAnthropic:
-		return NewAnthropicProvider(p.BaseURL, p.APIKey, p.Model, p.TimeoutSec), nil
+		inner = NewAnthropicProvider(p.BaseURL, p.APIKey, p.Model, p.TimeoutSec)
 	case model.LLMProviderCodexCLI:
 		return nil, fmt.Errorf("профиль Codex CLI входит по ссылке и правит код через Codex. Для разбора логов выберите профиль с API-ключом")
 	case model.LLMProviderCursorCLI:
@@ -23,4 +24,5 @@ func NewProviderFromProfile(p model.LLMProfile) (Provider, error) {
 	default:
 		return nil, fmt.Errorf("unsupported llm provider type: %s", p.ProviderType)
 	}
+	return NewContextGuard(inner, EffectiveContextWindow(p)), nil
 }

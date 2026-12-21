@@ -3,6 +3,7 @@ package fixagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,5 +171,79 @@ func TestRunEditsAfterStepLimit(t *testing.T) {
 	}
 	if strings.TrimSpace(string(body)) != "version = 2" {
 		t.Fatalf("file: %q", body)
+	}
+}
+
+type contextBoundProvider struct {
+	limit      int
+	step       int
+	maxSeenTok int
+}
+
+func (p *contextBoundProvider) Chat(_ context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+	est := llm.EstimateRequestTokens(req)
+	if est+req.MaxTokens > p.limit {
+		return llm.ChatResponse{}, fmt.Errorf("context_length_exceeded: %d + %d > %d", est, req.MaxTokens, p.limit)
+	}
+	if est > p.maxSeenTok {
+		p.maxSeenTok = est
+	}
+	p.step++
+	if p.step <= 5 {
+		file := fmt.Sprintf("part_%d.txt", p.step)
+		return llm.ChatResponse{
+			ToolCalls: []llm.ToolCall{{
+				ID:        fmt.Sprintf("call-%d", p.step),
+				Name:      "read_file",
+				Arguments: []byte(fmt.Sprintf(`{"file_path":%q,"start_line":1,"end_line":200}`, file)),
+			}},
+		}, nil
+	}
+	return llm.ChatResponse{
+		ToolCalls: []llm.ToolCall{{
+			ID:        "call-finish",
+			Name:      "finish",
+			Arguments: []byte(`{"summary":"Проверил файлы и завершил в пределах контекстного окна"}`),
+		}},
+	}, nil
+}
+
+func (p *contextBoundProvider) Test(context.Context) (string, error) { return "ok", nil }
+func (p *contextBoundProvider) ModelName() string                    { return "small-4k" }
+
+func TestRunCompactsContextToStayWithinWindow(t *testing.T) {
+	dir := t.TempDir()
+	bigContent := strings.Repeat("line of code with diagnostic details and comments 0123456789\n", 120)
+	for i := 1; i <= 5; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("part_%d.txt", i)), []byte(bigContent), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	provider := &contextBoundProvider{limit: 4096}
+	var recordedSteps []model.AgentStep
+	out, err := Run(
+		context.Background(),
+		provider,
+		model.LLMProfile{ContextWindow: 4096, MaxTokens: 1024},
+		&repo.Handle{Dir: dir},
+		model.Incident{ID: "inc-ctx", Summary: "overflow test"},
+		"",
+		func(steps []model.AgentStep) { recordedSteps = steps },
+	)
+	if err != nil {
+		t.Fatalf("expected Run to compact and succeed within 4096 tokens, got: %v", err)
+	}
+	if !strings.Contains(out.Summary, "контекстного окна") {
+		t.Fatalf("unexpected summary: %q", out.Summary)
+	}
+	compacted := false
+	for _, st := range recordedSteps {
+		if st.Tool == "контекст" {
+			compacted = true
+			break
+		}
+	}
+	if !compacted {
+		t.Fatalf("expected compaction step to be logged in agent steps, got %+v", recordedSteps)
 	}
 }
