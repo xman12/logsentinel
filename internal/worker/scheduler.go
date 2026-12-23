@@ -25,8 +25,9 @@ type Scheduler struct {
 	notifier notifier.Notifier
 	logger   *slog.Logger
 
-	mu      sync.Mutex
-	running map[string]bool
+	mu       sync.Mutex
+	running  map[string]bool
+	commands chan string
 }
 
 func NewScheduler(store *storage.Store, repos *repo.Manager, n notifier.Notifier, logger *slog.Logger) *Scheduler {
@@ -35,11 +36,23 @@ func NewScheduler(store *storage.Store, repos *repo.Manager, n notifier.Notifier
 		repos:    repos,
 		notifier: n,
 		logger:   logger,
+		commands: make(chan string, 16),
 		running:  make(map[string]bool),
 	}
 }
 
+// Command schedules desktop controls on the same loop that owns the timer.
+func (s *Scheduler) Command(ctx context.Context, command string) {
+	select {
+	case s.commands <- command:
+	case <-ctx.Done():
+	}
+}
+
 func (s *Scheduler) Start(ctx context.Context) {
+	var jobs sync.WaitGroup
+	defer jobs.Wait()
+	paused := false
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
@@ -49,13 +62,26 @@ func (s *Scheduler) Start(ctx context.Context) {
 		case <-ctx.Done():
 			s.logger.Info("background log scanner stopped")
 			return
+		case cmd := <-s.commands:
+			switch cmd {
+			case "pause":
+				paused = true
+			case "resume":
+				paused = false
+			case "scan", "wake":
+				if !paused {
+					s.tick(ctx, cmd == "scan", &jobs)
+				}
+			}
 		case <-ticker.C:
-			s.tick(ctx)
+			if !paused {
+				s.tick(ctx, false, &jobs)
+			}
 		}
 	}
 }
 
-func (s *Scheduler) tick(ctx context.Context) {
+func (s *Scheduler) tick(ctx context.Context, force bool, jobs *sync.WaitGroup) {
 	projects, err := s.store.ListProjects(ctx)
 	if err != nil {
 		s.logger.Error("list projects failed", "err", err)
@@ -67,13 +93,15 @@ func (s *Scheduler) tick(ctx context.Context) {
 			continue
 		}
 		due := p.LastScanAt == nil || now.Sub(*p.LastScanAt) >= time.Duration(p.PollIntervalSec)*time.Second
-		if !due {
+		if !force && !due {
 			continue
 		}
 		if !s.tryAcquire(p.ID) {
 			continue
 		}
+		jobs.Add(1)
 		go func(projectID string) {
+			defer jobs.Done()
 			defer s.release(projectID)
 			if _, err := s.scanProjectLocked(ctx, projectID); err != nil {
 				s.logger.Error("scheduled project scan failed", "project_id", projectID, "err", err)

@@ -8,6 +8,7 @@ import {
   ExternalLink,
   EyeOff,
   GitBranch,
+  Link2,
   ListPlus,
   RefreshCw,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { copyIncidentLink, incidentUrl } from '../incidentRoute';
 import { copyIncidentTask } from '../incidentTask';
 import type { Incident, IncidentStatus } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
@@ -34,6 +36,7 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
   const [err, setErr] = useState('');
   const [showSteps, setShowSteps] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     if (incident.fix_status !== 'running') return;
@@ -88,6 +91,17 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const copyLink = async () => {
+    setErr('');
+    const ok = await copyIncidentLink(incident.id);
+    if (!ok) {
+      setErr('Не удалось скопировать ссылку. Разрешите доступ к буферу обмена и повторите.');
+      return;
+    }
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2000);
   };
 
   const changeStatus = async (status: IncidentStatus) => {
@@ -148,6 +162,14 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
             <h2 className="text-lg font-semibold text-slate-100 leading-snug">
               {incident.summary || 'Инцидент без заголовка'}
             </h2>
+            <a
+              href={incidentUrl(incident.id)}
+              className="mt-1.5 inline-flex max-w-full items-center gap-1.5 text-xs text-sky-400 hover:text-sky-300"
+              title="Постоянная ссылка на этот инцидент"
+            >
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{incidentUrl(incident.id)}</span>
+            </a>
           </div>
           <button
             onClick={onClose}
@@ -249,6 +271,14 @@ export function IncidentDetailModal({ incident, onClose, onUpdated, onDeleted }:
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} /> Переанализировать
+            </button>
+            <button
+              type="button"
+              onClick={() => void copyLink()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+            >
+              {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Link2 className="w-4 h-4" />}
+              {copiedLink ? 'Ссылка скопирована' : 'Скопировать ссылку'}
             </button>
             <button
               type="button"

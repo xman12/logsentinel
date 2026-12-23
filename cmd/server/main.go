@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,8 +33,23 @@ func main() {
 	if cfg.LogLevel == "debug" {
 		level = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	desktop := len(os.Args) == 2 && os.Args[1] == "--desktop"
+	output := os.Stdout
+	if desktop {
+		output = os.Stderr
+	}
+	logger := slog.New(slog.NewTextHandler(output, &slog.HandlerOptions{Level: level}))
 
+	input := bufio.NewReader(os.Stdin)
+	if desktop && os.Getenv("LOGSENTINEL_SESSION_KEY_PIPE") == "1" {
+		raw, readErr := input.ReadString('\n')
+		key, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+		if readErr != nil || decodeErr != nil || len(key) == 0 {
+			logger.Error("missing desktop key")
+			return
+		}
+		cfg.EncryptionKey = string(key)
+	}
 	box, err := crypto.NewBox(cfg.EncryptionKey, cfg.DataDir)
 	if err != nil {
 		logger.Error("init crypto box failed", "err", err)
@@ -45,7 +64,12 @@ func main() {
 	defer store.Close()
 
 	repoMgr := repo.NewManager(cfg.ReposDir)
-	notif := notifier.NewNoopNotifier(logger)
+	var notif notifier.Notifier = notifier.NewNoopNotifier(logger)
+	var events desktopEvents
+	if desktop {
+		events = make(desktopEvents, 64)
+		notif = events
+	}
 	sched := worker.NewScheduler(store, repoMgr, notif, logger)
 
 	webFS, err := web.DistFS()
@@ -66,11 +90,32 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	go sched.Start(ctx)
+	var listener net.Listener
+	if desktop {
+		listener, err = net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			logger.Error("desktop listener", "err", err)
+			return
+		}
+		token := newSession()
+		httpServer.Handler = privateHandler(apiServer.DesktopHandler(), listener.Addr().String(), token)
+		httpServer.BaseContext = func(net.Listener) context.Context { return ctx }
+		go desktopSession(ctx, stop, input, os.Stdout, listener.Addr().String(), token, store, sched, events)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); sched.Start(ctx) }()
 
 	go func() {
-		logger.Info("LogSentinel server listening", "addr", cfg.Addr, "db", cfg.DBPath)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		addr := cfg.Addr
+		if desktop {
+			addr = listener.Addr().String()
+		}
+		logger.Info("LogSentinel server listening", "addr", addr, "db", cfg.DBPath)
+		serve := httpServer.ListenAndServe
+		if desktop {
+			serve = func() error { return httpServer.Serve(listener) }
+		}
+		if err := serve(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server error", "err", err)
 			stop()
 		}
@@ -83,5 +128,11 @@ func main() {
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		logger.Error("http shutdown error", "err", err)
+	}
+	if desktop {
+		select {
+		case <-done:
+		case <-shutdownCtx.Done():
+		}
 	}
 }

@@ -1,4 +1,5 @@
 import type { Incident } from './types';
+import { incidentUrl } from './incidentRoute';
 import { categoryText, formatTime, statusText } from './components/badges';
 
 function taskTime(iso?: string): string {
@@ -50,6 +51,7 @@ export function formatIncidentTask(incident: Incident): string {
           : '',
         incident.llm_model_used ? `- Модель: ${incident.llm_model_used}` : '',
         `- ID: ${incident.id}`,
+        `- Ссылка: ${incidentUrl(incident.id)}`,
       ]
         .filter(Boolean)
         .join('\n')

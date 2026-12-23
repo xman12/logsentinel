@@ -53,6 +53,9 @@ func (s *Server) SetCursor(c *cursorcli.Client) {
 	s.cursor = c
 }
 
+// DesktopHandler is served only behind the desktop session guard, without CORS.
+func (s *Server) DesktopHandler() http.Handler { return s.mux }
+
 func (s *Server) Handler() http.Handler {
 	return s.corsMiddleware(s.mux)
 }

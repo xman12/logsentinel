@@ -6,12 +6,14 @@ import {
   ChevronDown,
   ClipboardCopy,
   Eraser,
+  Link2,
   RefreshCw,
   Search,
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import { api } from '../api';
+import { copyIncidentLink, incidentPath } from '../incidentRoute';
 import { copyIncidentTask } from '../incidentTask';
 import type { Incident, IncidentStats, Project } from '../types';
 import { CategoryLabel, formatTime, SeverityBadge, StatusBadge } from './badges';
@@ -35,13 +37,47 @@ function fixActivity(summary?: string) {
   return current || lines[lines.length - 1] || '';
 }
 
-export function IncidentsPage() {
+export function IncidentsPage({
+  incidentId,
+  onOpenIncident,
+  onCloseIncident,
+}: {
+  incidentId?: string;
+  onOpenIncident: (id: string) => void;
+  onCloseIncident: (replace?: boolean) => void;
+}) {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [stats, setStats] = useState<IncidentStats | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Incident | null>(null);
+  const [openError, setOpenError] = useState('');
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    if (!incidentId) {
+      setSelected(null);
+      setOpenError('');
+      setOpening(false);
+      return;
+    }
+    let active = true;
+    setOpening(true);
+    setOpenError('');
+    api.getIncident(incidentId)
+      .then((incident) => {
+        if (!active) return;
+        setSelected(incident);
+        setOpening(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSelected(null);
+        setOpening(false);
+        setOpenError('Инцидент недоступен. Возможно, он уже удалён.');
+      });
+    return () => { active = false; };
+  }, [incidentId]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [clearMenuOpen, setClearMenuOpen] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -60,6 +96,7 @@ export function IncidentsPage() {
   const [search, setSearch] = useState('');
   const [source, setSource] = useState<'' | 'log' | 'metric'>(savedSource);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
 
   const inFlightRef = useRef(false);
   const clearMenuRef = useRef<HTMLDivElement>(null);
@@ -189,6 +226,7 @@ export function IncidentsPage() {
     try {
       const res = await api.clearIncidents(body);
       setSelected(null);
+      onCloseIncident(true);
       setSelectedIds(new Set());
       await load(false);
       alert(res.deleted > 0 ? `Удалено инцидентов: ${res.deleted}` : 'Нечего удалять');
@@ -215,6 +253,24 @@ export function IncidentsPage() {
     }
     setCopiedId(incident.id);
     window.setTimeout(() => setCopiedId((id) => (id === incident.id ? null : id)), 2000);
+  };
+
+  const copyLink = async (incident: Incident) => {
+    const ok = await copyIncidentLink(incident.id);
+    if (!ok) {
+      alert('Не удалось скопировать ссылку. Разрешите доступ к буферу обмена и повторите.');
+      return;
+    }
+    setCopiedLinkId(incident.id);
+    window.setTimeout(() => setCopiedLinkId((id) => (id === incident.id ? null : id)), 2000);
+  };
+
+  const openIncident = (incident: Incident, event?: React.MouseEvent) => {
+    if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)) {
+      return;
+    }
+    event?.preventDefault();
+    onOpenIncident(incident.id);
   };
 
   const hasActiveFilters = Boolean(projectId || status || severity || needsAction || search || source);
@@ -366,6 +422,28 @@ export function IncidentsPage() {
         </div>
       )}
 
+      {openError && (
+        <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-sm flex items-center justify-between gap-3">
+          <span>{openError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenError('');
+              onCloseIncident(true);
+            }}
+            className="text-xs text-rose-100 underline"
+          >
+            К списку
+          </button>
+        </div>
+      )}
+
+      {opening && !selected && incidentId && !openError && (
+        <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-sm text-slate-400">
+          Открываю инцидент…
+        </div>
+      )}
+
       {/* Filters */}
       <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[200px]">
@@ -492,8 +570,9 @@ export function IncidentsPage() {
                   aria-label="Выбрать инцидент"
                 />
               </div>
-              <button
-                onClick={() => setSelected(inc)}
+              <a
+                href={incidentPath(inc.id)}
+                onClick={(event) => openIncident(inc, event)}
                 className="flex-1 min-w-0 text-left flex flex-col gap-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -552,6 +631,15 @@ export function IncidentsPage() {
                 <div className="text-[11px] font-mono text-slate-500 truncate bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/80">
                   {inc.raw_log}
                 </div>
+              </a>
+              <button
+                type="button"
+                title="Скопировать ссылку на инцидент"
+                onClick={() => void copyLink(inc)}
+                className="self-start shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-300 bg-slate-950 border border-slate-700 hover:text-white hover:border-slate-500"
+              >
+                {copiedLinkId === inc.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
+                {copiedLinkId === inc.id ? 'Скопировано' : 'Ссылка'}
               </button>
               <button
                 type="button"
@@ -581,7 +669,7 @@ export function IncidentsPage() {
       {selected && (
         <IncidentDetailModal
           incident={selected}
-          onClose={() => setSelected(null)}
+          onClose={() => onCloseIncident()}
           onUpdated={(u) => {
             setSelected(u);
             setIncidents((prev) => prev.map((x) => (x.id === u.id ? u : x)));
@@ -589,6 +677,7 @@ export function IncidentsPage() {
           }}
           onDeleted={(id) => {
             setSelected(null);
+            onCloseIncident(true);
             setSelectedIds((prev) => {
               const next = new Set(prev);
               next.delete(id);

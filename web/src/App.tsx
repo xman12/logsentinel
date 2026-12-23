@@ -23,12 +23,52 @@ import { UsagePage } from './components/UsagePage';
 import { LogSearchPage } from './components/LogSearchPage';
 import { TracesPage } from './components/TracesPage';
 import { useIncidentAlerts } from './incidentAlerts';
+import { isIncidentsPath, parseIncidentId, setIncidentRoute, setListRoute } from './incidentRoute';
 
 type Tab = 'incidents' | 'chat' | 'search' | 'traces' | 'metrics' | 'projects' | 'connections' | 'playground' | 'usage';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('incidents');
   const [openFixModel, setOpenFixModel] = useState(false);
+  const [incidentId, setIncidentId] = useState<string | undefined>(() => parseIncidentId() || undefined);
+
+  const openIncident = (id: string, replace = false) => {
+    setIncidentId(id);
+    setTab('incidents');
+    setIncidentRoute(id, replace);
+  };
+
+  const closeIncident = (replace = false) => {
+    setIncidentId(undefined);
+    if (tab === 'incidents' || isIncidentsPath()) {
+      setListRoute(replace);
+    }
+  };
+
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (id) openIncident(id);
+    };
+    window.addEventListener('desktopIncident', open);
+    return () => window.removeEventListener('desktopIncident', open);
+  }, []);
+
+  useEffect(() => {
+    const sync = () => {
+      const id = parseIncidentId();
+      if (id) {
+        setIncidentId(id);
+        setTab('incidents');
+        return;
+      }
+      setIncidentId(undefined);
+      if (isIncidentsPath()) setTab('incidents');
+    };
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
+
   const alerts = useIncidentAlerts();
 
   useEffect(() => {
@@ -68,7 +108,16 @@ export function App() {
             return (
               <button
                 key={item.id}
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  if (item.id === 'incidents') {
+                    setIncidentId(undefined);
+                    setListRoute();
+                  } else if (incidentId || isIncidentsPath()) {
+                    setIncidentId(undefined);
+                    window.history.replaceState({}, '', '/');
+                  }
+                  setTab(item.id);
+                }}
                 className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition whitespace-nowrap border ${
                   alerting
                     ? 'incident-nav-alert text-red-100'
@@ -122,7 +171,13 @@ export function App() {
 
       {/* Main content */}
       <main className="flex-1 p-5 md:p-8 max-w-6xl w-full mx-auto">
-        {tab === 'incidents' && <IncidentsPage />}
+        {tab === 'incidents' && (
+          <IncidentsPage
+            incidentId={incidentId}
+            onOpenIncident={openIncident}
+            onCloseIncident={closeIncident}
+          />
+        )}
         {tab === 'chat' && <ChatPage onOpenConnections={() => setTab('connections')} />}
         {tab === 'search' && <LogSearchPage />}
         {tab === 'traces' && <TracesPage />}

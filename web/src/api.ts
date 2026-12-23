@@ -286,26 +286,26 @@ export const api = {
     const qs = sp.toString();
     return request<IncidentStats>(`/api/incidents/stats${qs ? `?${qs}` : ''}`);
   },
-  getIncident: (id: string) => request<Incident>(`/api/incidents/${id}`),
+  getIncident: (id: string) => request<Incident>(`/api/incidents/${encodeURIComponent(id)}`),
   updateIncidentStatus: (id: string, status: IncidentStatus) =>
-    request<Incident>(`/api/incidents/${id}/status`, {
+    request<Incident>(`/api/incidents/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
   reanalyzeIncident: (id: string) =>
-    request<Incident>(`/api/incidents/${id}/reanalyze`, { method: 'POST' }),
+    request<Incident>(`/api/incidents/${encodeURIComponent(id)}/reanalyze`, { method: 'POST' }),
   createTrackerIssue: (id: string) =>
-    request<Incident>(`/api/incidents/${id}/tracker`, {
+    request<Incident>(`/api/incidents/${encodeURIComponent(id)}/tracker`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
   startIncidentFix: (id: string) =>
-    request<Incident>(`/api/incidents/${id}/fix`, {
+    request<Incident>(`/api/incidents/${encodeURIComponent(id)}/fix`, {
       method: 'POST',
       body: JSON.stringify({}),
     }),
   deleteIncident: (id: string) =>
-    request<void>(`/api/incidents/${id}`, { method: 'DELETE' }),
+    request<void>(`/api/incidents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   clearIncidents: (body: {
     ids?: string[];
     project_id?: string;
